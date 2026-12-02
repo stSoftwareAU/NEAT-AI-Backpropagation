@@ -920,8 +920,7 @@ mod tests {
     fn mean_carries_every_inward_link() {
         // MEAN reduces every inward link, so none is dropped.
         let name = "MEAN";
-        let creature =
-            parse_creature_json(&AGGREGATE_OUTPUT.replace("{SQUASH}", name)).unwrap();
+        let creature = parse_creature_json(&AGGREGATE_OUTPUT.replace("{SQUASH}", name)).unwrap();
         let layout = PropagateLayout::from_creature(&creature).unwrap();
         let o1 = layout.uuid_to_prop["o1"];
         assert_eq!(
