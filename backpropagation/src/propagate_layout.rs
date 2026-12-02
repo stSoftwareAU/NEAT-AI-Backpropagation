@@ -919,22 +919,21 @@ mod tests {
     #[test]
     fn mean_carries_every_inward_link() {
         // MEAN reduces every inward link, so none is dropped.
-        for name in ["MEAN"] {
-            let creature =
-                parse_creature_json(&AGGREGATE_OUTPUT.replace("{SQUASH}", name)).unwrap();
-            let layout = PropagateLayout::from_creature(&creature).unwrap();
-            let o1 = layout.uuid_to_prop["o1"];
-            assert_eq!(
-                layout.neuron_templates[o1].squash_type,
-                SquashType::Identity as u8,
-                "{name} must be presented to the propagate loop as IDENTITY"
-            );
-            let mut counts = layout.inward_counts.clone();
-            let mut indices = layout.inward_synapse_indices.clone();
-            // activations: input-0 = 1, h1 = 1, h2 = 2, o1 (unused here).
-            layout.linearise_aggregates(&[1.0, 1.0, 2.0, 1.5], &mut counts, &mut indices);
-            assert_eq!(counts[o1], 2, "{name} must keep both inward links");
-        }
+        let name = "MEAN";
+        let creature =
+            parse_creature_json(&AGGREGATE_OUTPUT.replace("{SQUASH}", name)).unwrap();
+        let layout = PropagateLayout::from_creature(&creature).unwrap();
+        let o1 = layout.uuid_to_prop["o1"];
+        assert_eq!(
+            layout.neuron_templates[o1].squash_type,
+            SquashType::Identity as u8,
+            "{name} must be presented to the propagate loop as IDENTITY"
+        );
+        let mut counts = layout.inward_counts.clone();
+        let mut indices = layout.inward_synapse_indices.clone();
+        // activations: input-0 = 1, h1 = 1, h2 = 2, o1 (unused here).
+        layout.linearise_aggregates(&[1.0, 1.0, 2.0, 1.5], &mut counts, &mut indices);
+        assert_eq!(counts[o1], 2, "{name} must keep both inward links");
     }
 
     #[test]
