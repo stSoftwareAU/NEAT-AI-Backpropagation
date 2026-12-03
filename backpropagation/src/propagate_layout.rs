@@ -62,13 +62,12 @@ pub enum AggregateKind {
     /// Activation is the positive or negative branch sum (+ bias), gated by the
     /// sign of the condition links.
     If,
-    /// Every inward link contributes: the deprecated `HYPOT`, `HYPOTv2` and
-    /// `MEAN` aggregates select no subset, so none of their links is dropped
+    /// Every inward link contributes: `MEAN` selects no subset, so none of
+    /// its links is dropped
     /// (issue #52).
     ///
-    /// The linear presentation is exact for none of the three — `MEAN` divides
-    /// the link sum by the link count and the hypotenuse pair sums squares —
-    /// so blame is an approximation. It is the same approximation the loop
+    /// The linear presentation is approximate: `MEAN` divides the link sum
+    /// by the link count. It is the same approximation the loop
     /// already makes for `MINIMUM` / `MAXIMUM` bias, and it keeps the neuron on
     /// the propagate path instead of dropping it.
     AllInward,
@@ -99,9 +98,7 @@ fn aggregate_kind_for(squash: SquashType) -> Result<Option<AggregateKind>, Strin
         SquashType::Minimum => AggregateKind::Minimum,
         SquashType::Maximum => AggregateKind::Maximum,
         SquashType::If => AggregateKind::If,
-        SquashType::Hypotenuse | SquashType::HypotenuseV2 | SquashType::Mean => {
-            AggregateKind::AllInward
-        }
+        SquashType::Mean => AggregateKind::AllInward,
         other => {
             return Err(format!(
                 "neat-core reports {other:?} as an aggregate squash but this crate has no \
@@ -293,7 +290,7 @@ impl PropagateLayout {
     /// - `IF` keeps the taken branch: positive/standard links when the
     ///   condition links sum above zero, negative links otherwise. Condition
     ///   links gate the branch and never carry its error.
-    /// - `HYPOT` / `HYPOTv2` / `MEAN` keep every inward link — they reduce the
+    /// - `MEAN` keeps every inward link — it reduces the
     ///   whole set rather than selecting from it (issue #52).
     ///
     /// An aggregate with no eligible link is presented with an empty inward
@@ -896,40 +893,46 @@ mod tests {
     }
 
     #[test]
-    fn every_core_aggregate_squash_has_a_linearisation_rule() {
-        // neat-core's `is_aggregate()` owns the membership list; this crate may
-        // only own the *kind* mapping (issue #52).
+    fn supported_aggregate_squashes_have_a_linearisation_rule() {
+        for squash in [
+            SquashType::Minimum,
+            SquashType::Maximum,
+            SquashType::If,
+            SquashType::Mean,
+        ] {
+            assert!(squash.is_aggregate());
+            assert!(aggregate_kind_for(squash).unwrap().is_some());
+        }
         for code in 0u8..=u8::MAX {
             let squash = SquashType::from(code);
-            assert_eq!(
-                aggregate_kind_for(squash)
-                    .expect("every aggregate needs a rule")
-                    .is_some(),
-                squash.is_aggregate(),
-                "{squash:?} (code {code}) disagrees with neat-core's aggregate membership"
-            );
+            if !squash.is_aggregate() {
+                assert!(aggregate_kind_for(squash).unwrap().is_none());
+            } else if !matches!(
+                squash,
+                SquashType::Minimum | SquashType::Maximum | SquashType::If | SquashType::Mean
+            ) {
+                assert!(aggregate_kind_for(squash).is_err());
+            }
         }
     }
 
     #[test]
-    fn deprecated_aggregates_carry_every_inward_link() {
-        // HYPOT / HYPOTv2 / MEAN reduce every inward link, so none is dropped.
-        for name in ["HYPOT", "HYPOTv2", "MEAN"] {
-            let creature =
-                parse_creature_json(&AGGREGATE_OUTPUT.replace("{SQUASH}", name)).unwrap();
-            let layout = PropagateLayout::from_creature(&creature).unwrap();
-            let o1 = layout.uuid_to_prop["o1"];
-            assert_eq!(
-                layout.neuron_templates[o1].squash_type,
-                SquashType::Identity as u8,
-                "{name} must be presented to the propagate loop as IDENTITY"
-            );
-            let mut counts = layout.inward_counts.clone();
-            let mut indices = layout.inward_synapse_indices.clone();
-            // activations: input-0 = 1, h1 = 1, h2 = 2, o1 (unused here).
-            layout.linearise_aggregates(&[1.0, 1.0, 2.0, 1.5], &mut counts, &mut indices);
-            assert_eq!(counts[o1], 2, "{name} must keep both inward links");
-        }
+    fn mean_carries_every_inward_link() {
+        // MEAN reduces every inward link, so none is dropped.
+        let name = "MEAN";
+        let creature = parse_creature_json(&AGGREGATE_OUTPUT.replace("{SQUASH}", name)).unwrap();
+        let layout = PropagateLayout::from_creature(&creature).unwrap();
+        let o1 = layout.uuid_to_prop["o1"];
+        assert_eq!(
+            layout.neuron_templates[o1].squash_type,
+            SquashType::Identity as u8,
+            "{name} must be presented to the propagate loop as IDENTITY"
+        );
+        let mut counts = layout.inward_counts.clone();
+        let mut indices = layout.inward_synapse_indices.clone();
+        // activations: input-0 = 1, h1 = 1, h2 = 2, o1 (unused here).
+        layout.linearise_aggregates(&[1.0, 1.0, 2.0, 1.5], &mut counts, &mut indices);
+        assert_eq!(counts[o1], 2, "{name} must keep both inward links");
     }
 
     #[test]
@@ -957,16 +960,6 @@ mod tests {
         assert!(bias_count(&creature, &learning, "h2") > 0.0);
         assert!(weight_count(&creature, &learning, "h1") > 0.0);
         assert!(weight_count(&creature, &learning, "h2") > 0.0);
-    }
-
-    #[test]
-    fn hypotenuse_output_propagates_blame_to_every_branch() {
-        // o1 = hypot(h1=1, h2=2) ≈ 2.236; target 4 ⇒ both branches carry blame.
-        let (creature, learning) =
-            learn_one(&AGGREGATE_OUTPUT.replace("{SQUASH}", "HYPOT"), 1.0, 4.0);
-        assert!(bias_count(&creature, &learning, "o1") > 0.0);
-        assert!(bias_count(&creature, &learning, "h1") > 0.0);
-        assert!(bias_count(&creature, &learning, "h2") > 0.0);
     }
 
     #[test]
