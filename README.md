@@ -1474,7 +1474,6 @@ source.
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the version-bump contract
 (same as NEAT-AI-Lamarck / GRQ `runlib.sh`).
 
-
 ## Automatic Rust build cleanup
 
 The normal quality, benchmark and experiment scripts use the canonical
