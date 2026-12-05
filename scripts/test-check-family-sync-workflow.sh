@@ -43,6 +43,7 @@ jobs:
       contents: write
     env:
       CANONICAL_RUNLIB_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh
+      CANONICAL_CLEANUP_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/cargo-build-cleanup.sh
       CANONICAL_FAMILY_PINS_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/family-pins.sh
     steps:
       - name: Checkout PR branch

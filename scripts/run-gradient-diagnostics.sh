@@ -13,6 +13,13 @@
 #   CREATURE=... DATA_DIR=... OUT=... ./scripts/run-gradient-diagnostics.sh
 set -euo pipefail
 
+# The outer owner keeps Cargo scratch alive through the entire command, even
+# when this script installs its own EXIT trap for reports or temporary data.
+CLEANUP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$CLEANUP_ROOT" && "${1:-}" != --help && "${1:-}" != -h ]]; then
+  exec bash "$CLEANUP_ROOT/scripts/cargo-build-cleanup.sh" "$CLEANUP_ROOT" -- bash "${BASH_SOURCE[0]}" "$@"
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CREATURE="${CREATURE:-$HOME/src/GRQ-cluster/network.json}"
 DATA_DIR="${DATA_DIR:-$HOME/src/GRQ/.trainData-binary_116}"
@@ -43,7 +50,7 @@ echo "Building neat_ai_backpropagation (release)..."
   cd "$ROOT"
   cargo build -p neat_ai_backpropagation --release
 )
-BIN="$ROOT/target/release/neat_ai_backpropagation"
+BIN="$CARGO_TARGET_DIR/release/neat_ai_backpropagation"
 
 # Cost is (2 + 3 x sampled genes) MSE passes over MAX_RECORDS — the sample
 # caps below are what bounds the run, so raise them deliberately.

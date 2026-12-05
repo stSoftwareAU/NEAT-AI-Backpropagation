@@ -53,6 +53,7 @@ jobs:
       contents: write
     env:
       CANONICAL_RUNLIB_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh
+      CANONICAL_CLEANUP_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/cargo-build-cleanup.sh
       CANONICAL_FAMILY_PINS_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/family-pins.sh
 
     steps:
@@ -95,6 +96,7 @@ jobs:
             fi
           }
           sync_one "$CANONICAL_RUNLIB_URL" scripts/runlib.sh
+          sync_one "$CANONICAL_CLEANUP_URL" scripts/cargo-build-cleanup.sh
           sync_one "$CANONICAL_FAMILY_PINS_URL" scripts/family-pins.sh
 
       - name: Move the neat-core pin to the latest NEAT-AI-core release
@@ -108,6 +110,7 @@ jobs:
           set -euo pipefail
           CHANGED_PATHS=(
             scripts/runlib.sh
+            scripts/cargo-build-cleanup.sh
             scripts/family-pins.sh
             backpropagation/Cargo.toml
             Cargo.lock
@@ -130,7 +133,7 @@ jobs:
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
-          paths: scripts/runlib.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
+          paths: scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}

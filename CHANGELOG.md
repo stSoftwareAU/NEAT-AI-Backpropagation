@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Reclaim owned Cargo build output on success, failure and interruption while preserving active builds, shared targets and reusable data.
+
 ### Added
 
 - The cooperative train deadline reaches the C ABI and the CLI (issue #214). The

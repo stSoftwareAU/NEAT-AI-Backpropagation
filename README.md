@@ -1473,3 +1473,20 @@ source.
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the version-bump contract
 (same as NEAT-AI-Lamarck / GRQ `runlib.sh`).
+
+
+## Automatic Rust build cleanup
+
+The normal quality, benchmark and experiment scripts use the canonical
+NEAT-AI-core `scripts/cargo-build-cleanup.sh` owner. Compiler output lives in
+unique locked `.rust-build-targets` directories and is removed on success,
+failure and catchable interruption. Later runs reclaim at most 32 abandoned
+owned directories. Active descendants retain the lock after a parent is killed.
+
+Explicit Cargo targets, configured shared targets and pre-existing `target/`
+content are preserved. Installed programs, training data, fuzz corpora, profile
+data and Criterion baselines are not compiler scratch. Cleanup reports bytes
+reclaimed or a preservation reason. Raw `cargo` commands remain caller-owned;
+use `bash scripts/cargo-build-cleanup.sh "$PWD" -- cargo test` for a direct
+command with automatic cleanup. Canonical helper changes are made in NEAT-AI-core
+and copied unchanged by family sync.

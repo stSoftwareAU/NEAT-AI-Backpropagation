@@ -35,7 +35,7 @@ WORK_DIR=""
 EXIT_CODE=0
 
 # The scripts under the copy contract, by file name.
-CANONICAL_SCRIPTS=(runlib.sh family-pins.sh)
+CANONICAL_SCRIPTS=(runlib.sh family-pins.sh cargo-build-cleanup.sh)
 
 usage() {
   cat <<'USAGE'

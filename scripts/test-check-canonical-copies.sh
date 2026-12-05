@@ -61,6 +61,8 @@ new_pair() {
   mkdir -p "$WORK_DIR/$name/canonical" "$WORK_DIR/$name/copies"
   printf '#!/usr/bin/env bash\necho runlib\n' >"$WORK_DIR/$name/canonical/runlib.sh"
   printf '#!/usr/bin/env bash\necho family-pins\n' >"$WORK_DIR/$name/canonical/family-pins.sh"
+  printf '#!/usr/bin/env bash\necho cleanup\n' >"$WORK_DIR/$name/canonical/cargo-build-cleanup.sh"
+  cp "$WORK_DIR/$name/canonical/cargo-build-cleanup.sh" "$WORK_DIR/$name/copies/cargo-build-cleanup.sh"
   cp "$WORK_DIR/$name/canonical/runlib.sh" "$WORK_DIR/$name/copies/runlib.sh"
   cp "$WORK_DIR/$name/canonical/family-pins.sh" "$WORK_DIR/$name/copies/family-pins.sh"
   printf '%s' "$WORK_DIR/$name"
@@ -146,7 +148,7 @@ test_falls_back_to_the_sibling_when_the_fetch_fails() {
   local dir
   dir="$(new_pair fallback)"
   mkdir -p "$dir/sibling/scripts"
-  cp "$dir/canonical/runlib.sh" "$dir/canonical/family-pins.sh" "$dir/sibling/scripts/"
+  cp "$dir/canonical/runlib.sh" "$dir/canonical/family-pins.sh" "$dir/canonical/cargo-build-cleanup.sh" "$dir/sibling/scripts/"
   NEAT_CORE_DIR="$dir/sibling" \
     expect_exit "falls back to the sibling checkout, loudly, when the fetch fails" 0 \
     "$dir/copies" "" "could not fetch the canonical copies"
