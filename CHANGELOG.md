@@ -464,6 +464,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Pin the shared core to released v0.30.2 for the family compaction migration.
+  Graph rewrites remain owned by core; this consumer adds no compaction rules.
+
 - `TrainResult` replaces `baseline_mse` and `best_mse` with `baseline` and
   `best`, each an `ErrorMeasure`: `Full { mse, records }` for the whole
   selection, `Partial { mse, records }` for only the first N records (not
