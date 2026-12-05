@@ -177,6 +177,11 @@ jobs:
           set -euo pipefail
           ./scripts/test-runlib.sh
 
+      - name: Validate checkout-local build output cleanup
+        run: |
+          set -euo pipefail
+          ./scripts/test-owned-target.sh
+
       - name: Validate the shared synthetic corpus generator
         run: |
           set -euo pipefail

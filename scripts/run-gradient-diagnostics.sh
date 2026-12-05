@@ -38,12 +38,11 @@ fi
 
 mkdir -p "$OUT"
 
-echo "Building neat_ai_backpropagation (release)..."
-(
-  cd "$ROOT"
-  cargo build -p neat_ai_backpropagation --release
-)
-BIN="$ROOT/target/release/neat_ai_backpropagation"
+# Builds the CLI, sets BIN to a private copy of it and reclaims the
+# checkout's own target/ (issue #222); the paths named here are never removed.
+# shellcheck source=scripts/owned-target.sh
+source "$ROOT/scripts/owned-target.sh"
+owned_target_build "$ROOT" "$OUT" "$CREATURE" "$DATA_DIR"
 
 # Cost is (2 + 3 x sampled genes) MSE passes over MAX_RECORDS — the sample
 # caps below are what bounds the run, so raise them deliberately.

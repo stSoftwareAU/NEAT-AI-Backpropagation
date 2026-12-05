@@ -603,6 +603,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   — is now marked `🌀` and drops the word "Backprop":
   `🌀 · 2 accepts / 4 epochs · score: … improved by …` (issue #31).
 
+- The run scripts build through `scripts/owned-target.sh` and reclaim the
+  checkout's own `target/` after a successful build, a failed one or an
+  interrupted one. A caller-provided or shared target directory, a cargo build
+  holding its lock and a protected path inside `target/` are kept. Each decision
+  is logged on stderr, and installed executables, toolchains, training data and
+  output state are untouched (issue #222).
+
 ### Fixed
 
 - **Builds against neat-core 0.13.0 — `CompiledNetwork`'s fields went private

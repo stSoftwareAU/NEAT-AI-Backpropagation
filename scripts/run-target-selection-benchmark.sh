@@ -110,12 +110,11 @@ PY
   fi
 fi
 
-echo "Building neat_ai_backpropagation (release)..."
-(
-  cd "$ROOT"
-  cargo build -p neat_ai_backpropagation --release
-)
-BIN="$ROOT/target/release/neat_ai_backpropagation"
+# Builds the CLI, sets BIN to a private copy of it and reclaims the
+# checkout's own target/ (issue #222); the paths named here are never removed.
+# shellcheck source=scripts/owned-target.sh
+source "$ROOT/scripts/owned-target.sh"
+owned_target_build "$ROOT" "$OUT" "$CREATURE" "$DATA_DIR"
 
 # Read one arm's blocks.json and print
 # "candidates wins best_delta wins_per_hour gain_per_hour".

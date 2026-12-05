@@ -31,12 +31,11 @@ TRAIN_SLICE="$OUT/train-slice"
 "$ROOT/scripts/extract-bin-slice.sh" --src "$SRC_BIN" --dest "$SLICE" --records "$SLICE_RECORDS" --width "$WIDTH"
 "$ROOT/scripts/extract-bin-slice.sh" --src "$SRC_BIN" --dest "$TRAIN_SLICE" --records "$TRAIN_RECORDS" --width "$WIDTH"
 
-echo "Building neat_ai_backpropagation (release)..."
-(
-  cd "$ROOT"
-  cargo build -p neat_ai_backpropagation --release
-)
-BIN="$ROOT/target/release/neat_ai_backpropagation"
+# Builds the CLI, sets BIN to a private copy of it and reclaims the
+# checkout's own target/ (issue #222); the paths named here are never removed.
+# shellcheck source=scripts/owned-target.sh
+source "$ROOT/scripts/owned-target.sh"
+owned_target_build "$ROOT" "$OUT" "$CREATURE" "$DATA_DIR" "$SRC_BIN"
 
 echo "Rust compare on $SLICE_RECORDS production records..."
 "$BIN" compare "$CREATURE" "$SLICE" --max-records "$SLICE_RECORDS" --seed "$SEED" --out "$OUT/rust-compare.json"

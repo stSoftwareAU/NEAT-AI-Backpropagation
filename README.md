@@ -85,6 +85,49 @@ A second run whose stamps match the crate version prints
 `[neat_ai_backpropagation] already installed v<x>`, compiles nothing and
 prints the same CLI path. `target/` is removed after a successful build.
 
+#### Build output cleanup (issue #222)
+
+`runlib.sh` removes the checkout's `target/` after a successful install. It
+keeps a `target/` outside the checkout and says so in a stderr line. A failed
+install keeps `target/`: the stamp is not written, so the next install rebuilds
+and then reclaims it.
+
+The `scripts/run-*.sh` entry points build through
+[`scripts/owned-target.sh`](./scripts/owned-target.sh). They run a private copy
+of the binary and reclaim `<checkout>/target` after the build, whether it
+succeeded, failed or was interrupted (INT or TERM). A run killed before its
+trap (SIGKILL, power loss) leaves `target/`. The next run reuses it as its
+incremental cache and reclaims it when that build finishes.
+
+```mermaid
+flowchart TD
+  A["run script: owned_target_build"] --> B["cargo build --release"]
+  B -->|"fails or is interrupted"| R["EXIT trap: reclaim"]
+  B -->|"succeeds"| C["copy binary to a private dir, set BIN"]
+  C --> R2["reclaim, straight after the build"]
+  R --> D{"reclaim checkout target/"}
+  R2 --> D
+  D -->|"not a directory"| N["nothing to reclaim"]
+  D -->|"not <checkout>/target"| K1["kept: caller-provided or shared target"]
+  D -->|"holds a protected path"| K2["kept: the run must not lose it"]
+  D -->|"a cargo process holds a lock"| K3["kept: active cargo build"]
+  D -->|"otherwise"| X["removed, freed bytes logged"]
+```
+
+`target/` is kept, with one stderr line naming the reason, when:
+
+- cargo resolves a different target directory: a caller-provided or shared
+  `CARGO_TARGET_DIR` or `[build] target-dir`. Set one to keep an incremental
+  cache between runs;
+- a cargo process holds one of its lock files in `target/`;
+- a path the run must keep, such as its output directory, lives inside it.
+
+Nothing else is touched. Installed artefacts under `$CARGO_HOME`, toolchains,
+training data and `.backprop/` output all stay. `./quality.sh`, CI and plain
+`cargo build` or `cargo test` are development paths, and they keep `target/` as
+their incremental cache. The tests are in
+[`scripts/test-owned-target.sh`](./scripts/test-owned-target.sh).
+
 #### Canonical copies and family sync
 
 Two helpers have **one home** each — the same path on
