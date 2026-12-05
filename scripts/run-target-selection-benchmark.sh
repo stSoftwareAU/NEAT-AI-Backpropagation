@@ -19,8 +19,15 @@
 #   scripts/run-target-selection-benchmark.sh path/to/rust_scorer
 set -euo pipefail
 
+# The outer owner keeps Cargo scratch alive through the entire command, even
+# when this script installs its own EXIT trap for reports or temporary data.
+CLEANUP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$CLEANUP_ROOT" && "${1:-}" != --help && "${1:-}" != -h ]]; then
+  exec bash "$CLEANUP_ROOT/scripts/cargo-build-cleanup.sh" "$CLEANUP_ROOT" -- bash "${BASH_SOURCE[0]}" "$@"
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SCORER="${1:-${SCORER:-$ROOT/../NEAT-AI-scorer/target/release/rust_scorer}}"
+SCORER="${1:-${SCORER:-${CARGO_HOME:-$HOME/.cargo}/bin/rust_scorer}}"
 OUT="${OUT:-$ROOT/.backprop/target-selection-benchmark}"
 SEED="${SEED:-1}"
 STEP_SCALE="${STEP_SCALE:-0.01}"
@@ -115,7 +122,7 @@ echo "Building neat_ai_backpropagation (release)..."
   cd "$ROOT"
   cargo build -p neat_ai_backpropagation --release
 )
-BIN="$ROOT/target/release/neat_ai_backpropagation"
+BIN="$CARGO_TARGET_DIR/release/neat_ai_backpropagation"
 
 # Read one arm's blocks.json and print
 # "candidates wins best_delta wins_per_hour gain_per_hour".

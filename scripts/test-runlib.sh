@@ -24,12 +24,26 @@
 # sync that brings #690 in cannot turn this suite red.
 set -euo pipefail
 
+# Fixtures own their target selection, independent of an enclosing quality gate.
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR NEAT_CARGO_CLEANUP_ROOT
+
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 RUNLIB="${SCRIPT_DIR}/runlib.sh"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
-REAL_PATH="${PATH}"
+mkdir -p "${WORK_DIR}/tools"
+cat >"${WORK_DIR}/tools/rustc" <<'RUSTC'
+#!/usr/bin/env bash
+if [[ "${1:-}" == -vV ]]; then
+  printf 'rustc 1.99.0\nhost: x86_64-unknown-linux-gnu\n'
+else
+  printf 'rustc 1.99.0\n'
+fi
+RUSTC
+chmod +x "${WORK_DIR}/tools/rustc"
+REAL_PATH="${WORK_DIR}/tools:${PATH}"
 
 # runlib.sh resolves the workspace from $PWD, so every case runs from the
 # repository root regardless of where the suite was invoked.
@@ -267,12 +281,12 @@ case "\${1:-}" in
 JSON
     ;;
   build)
-    mkdir -p "${FIXTURE}/target/release"
+    mkdir -p "\${CARGO_TARGET_DIR:-${FIXTURE}/target}/release"
     printf 'built-bin
-' >"${FIXTURE}/target/release/${CRATE}"
-    chmod +x "${FIXTURE}/target/release/${CRATE}"
+' >"\${CARGO_TARGET_DIR:-${FIXTURE}/target}/release/${CRATE}"
+    chmod +x "\${CARGO_TARGET_DIR:-${FIXTURE}/target}/release/${CRATE}"
     printf 'built-lib
-' >"${FIXTURE}/target/release/${LIB_FILE}"
+' >"\${CARGO_TARGET_DIR:-${FIXTURE}/target}/release/${LIB_FILE}"
     ;;
   *)
     echo "UNEXPECTED cargo: \$*" >&2
@@ -302,7 +316,7 @@ TARGET_PRESENT="yes"
 [[ -d "${FIXTURE}/target" ]] || TARGET_PRESENT="no"
 assert_eq "target/ is removed after a successful install" "no" "${TARGET_PRESENT}"
 assert_eq "the removal names the freed bytes on stderr" "0" \
-  "$(grep -q "\[${CRATE}\] removed ${FIXTURE}/target (freed [0-9]* bytes)" "${WORK_DIR}/install.err"; echo $?)"
+  "$(grep -q "Rust cleanup: reclaimed [0-9]* bytes" "${WORK_DIR}/install.err"; echo $?)"
 
 echo ""
 echo "=== the run after that install compiles nothing ==="

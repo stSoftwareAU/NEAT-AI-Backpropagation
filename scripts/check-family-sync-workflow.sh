@@ -88,7 +88,7 @@ else
   fail "no 'contents: write' permission — the job cannot push the refreshed copy"
 fi
 
-for canonical_script in runlib.sh family-pins.sh; do
+for canonical_script in runlib.sh family-pins.sh cargo-build-cleanup.sh; do
   if grep -qF "NEAT-AI-core/Develop/scripts/$canonical_script" "$WORKFLOW" \
     || grep -qF "NEAT-AI-core/contents/scripts/$canonical_script" "$WORKFLOW"; then
     ok "fetches scripts/$canonical_script from NEAT-AI-core Develop"

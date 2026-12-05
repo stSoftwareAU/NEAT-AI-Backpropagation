@@ -28,3 +28,6 @@
 /.backprop/
 /rust-compare.json
 /ts-compare.json
+
+# Owned transient Cargo output (family cleanup).
+/.rust-build-targets/

@@ -464,6 +464,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Reclaim owned Cargo build output on success, failure and interruption while
+  preserving active builds, shared targets and reusable data.
+
 - Pin the shared core to released v0.30.2 for the family compaction migration.
   Graph rewrites remain owned by core; this consumer adds no compaction rules.
 

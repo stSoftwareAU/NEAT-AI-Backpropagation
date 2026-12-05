@@ -4,6 +4,13 @@
 # Defaults match the locked production targets. Override with env vars.
 set -euo pipefail
 
+# The outer owner keeps Cargo scratch alive through the entire command, even
+# when this script installs its own EXIT trap for reports or temporary data.
+CLEANUP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${NEAT_CARGO_CLEANUP_ROOT:-}" != "$CLEANUP_ROOT" && "${1:-}" != --help && "${1:-}" != -h ]]; then
+  exec bash "$CLEANUP_ROOT/scripts/cargo-build-cleanup.sh" "$CLEANUP_ROOT" -- bash "${BASH_SOURCE[0]}" "$@"
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CREATURE="${CREATURE:-$HOME/src/GRQ-cluster/network.json}"
 DATA_DIR="${DATA_DIR:-$HOME/src/GRQ/.trainData-binary_116}"
@@ -12,7 +19,7 @@ SLICE_RECORDS="${SLICE_RECORDS:-256}"
 TRAIN_RECORDS="${TRAIN_RECORDS:-2048}"
 WIDTH="${WIDTH:-2512}"
 SEED="${SEED:-1}"
-SCORER="${SCORER:-$HOME/src/NEAT-AI-scorer/target/release/rust_scorer}"
+SCORER="${SCORER:-${CARGO_HOME:-$HOME/.cargo}/bin/rust_scorer}"
 OUT="${OUT:-$ROOT/.backprop/production}"
 NEAT_AI="${NEAT_AI:-$ROOT/../NEAT-AI}"
 
@@ -36,7 +43,7 @@ echo "Building neat_ai_backpropagation (release)..."
   cd "$ROOT"
   cargo build -p neat_ai_backpropagation --release
 )
-BIN="$ROOT/target/release/neat_ai_backpropagation"
+BIN="$CARGO_TARGET_DIR/release/neat_ai_backpropagation"
 
 echo "Rust compare on $SLICE_RECORDS production records..."
 "$BIN" compare "$CREATURE" "$SLICE" --max-records "$SLICE_RECORDS" --seed "$SEED" --out "$OUT/rust-compare.json"
