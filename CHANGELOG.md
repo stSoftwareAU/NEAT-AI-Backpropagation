@@ -6,8 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- Reclaim owned Cargo build output on success, failure and interruption while preserving active builds, shared targets and reusable data.
-
 ### Added
 
 - The cooperative train deadline reaches the C ABI and the CLI (issue #214). The
@@ -465,6 +463,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `quality.sh` runs it on every PR.
 
 ### Changed
+
+- Reclaim owned Cargo build output on success, failure and interruption while
+  preserving active builds, shared targets and reusable data.
+
+- Pin the shared core to released v0.30.2 for the family compaction migration.
+  Graph rewrites remain owned by core; this consumer adds no compaction rules.
 
 - `TrainResult` replaces `baseline_mse` and `best_mse` with `baseline` and
   `best`, each an `ErrorMeasure`: `Full { mse, records }` for the whole
