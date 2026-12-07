@@ -46,9 +46,10 @@ def run(root):
     hidden = [dict(type="hidden", uuid=f"h{i}", bias=i / 256,
                    squash="TANH") for i in range(64)]
     neurons = hidden + [dict(type="output", uuid="output-0", bias=0, squash="IDENTITY")]
-    edges = [edge for i, h in enumerate(hidden) for edge in (
-        dict(fromUUID="input-0", toUUID=h["uuid"], weight=0.5 + i / 128),
-        dict(fromUUID=h["uuid"], toUUID="output-0", weight=0.01))]
+    edges = [dict(fromUUID="input-0", toUUID=h["uuid"], weight=0.5 + i / 128)
+             for i, h in enumerate(hidden)]
+    edges.extend(dict(fromUUID=h["uuid"], toUUID="output-0", weight=0.01)
+                 for h in hidden)
     baseline = root / "incumbent.json"
     baseline.write_text(json.dumps(dict(semanticVersion="4.0.0", forwardOnly=True,
                                         input=1, output=1, neurons=neurons, synapses=edges)))
