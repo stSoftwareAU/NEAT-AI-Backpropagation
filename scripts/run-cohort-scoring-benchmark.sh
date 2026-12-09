@@ -25,7 +25,11 @@
 # Recurrent creatures need no handling here: `sweep` and `blocks` already
 # refuse them (backpropagation/tests/forward_only_guard.rs).
 #
-# Point it at the production targets to answer the same question there:
+# Point it at the production targets to answer the same question there. A
+# supplied CREATURE or DATA_DIR is only read: it must already exist (DATA_DIR
+# must hold *.bin files) and must not overlap the directories under $OUT that
+# the run clears, or the script exits 2 before writing anything. Unset, both
+# are generated inside $OUT.
 #   CREATURE=~/src/GRQ-cluster/network.json \
 #   DATA_DIR=~/src/GRQ/.trainData-binary_116 \
 #   scripts/run-cohort-scoring-benchmark.sh path/to/rust_scorer
@@ -60,19 +64,62 @@ if ! command -v python3 &>/dev/null; then
   exit 2
 fi
 
+# Caller-supplied inputs are read, never written. CREATURE and DATA_DIR are
+# generated only when unset, and only inside $OUT, which this script owns.
+SUPPLIED_CREATURE="${CREATURE:-}"
+SUPPLIED_DATA_DIR="${DATA_DIR:-}"
 CREATURE="${CREATURE:-$OUT/creature.json}"
 DATA_DIR="${DATA_DIR:-$OUT/data}"
-# Only this run's own outputs are cleared — never a caller-supplied CREATURE or
-# DATA_DIR, which may live inside an overridden $OUT.
+
+resolve() {
+  python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+# Directories this script clears or writes. A supplied input equal to, inside
+# or above one of them would be overwritten, so it is refused before any write.
+OWNED_DIRS=(sweep blocks sweep-score blocks-score corpus-seed data)
+
+refuse_overlap() {
+  local label="$1" path real owned
+  path="$(resolve "$2")"
+  real="$(resolve "$OUT")"
+  for owned in "${OWNED_DIRS[@]}"; do
+    owned="$real/$owned"
+    if [[ "$path" == "$owned" || "$path" == "$owned"/* || "$owned" == "$path"/* ]]; then
+      echo "FAIL: $label $2 overlaps $owned, which this run clears or writes" >&2
+      echo "      move it, or point OUT elsewhere" >&2
+      exit 2
+    fi
+  done
+}
+
+if [[ -n "$SUPPLIED_DATA_DIR" ]]; then
+  if [[ ! -d "$SUPPLIED_DATA_DIR" ]] || ! compgen -G "$SUPPLIED_DATA_DIR/*.bin" >/dev/null; then
+    echo "FAIL: DATA_DIR $SUPPLIED_DATA_DIR is not a directory holding *.bin record files" >&2
+    echo "      a supplied corpus is never generated into or modified; unset DATA_DIR for the synthetic one" >&2
+    exit 2
+  fi
+  refuse_overlap DATA_DIR "$SUPPLIED_DATA_DIR"
+fi
+if [[ -n "$SUPPLIED_CREATURE" ]]; then
+  if [[ ! -s "$SUPPLIED_CREATURE" ]]; then
+    echo "FAIL: CREATURE $SUPPLIED_CREATURE is not a non-empty file" >&2
+    echo "      a supplied creature is never generated; unset CREATURE for the synthetic one" >&2
+    exit 2
+  fi
+  refuse_overlap CREATURE "$SUPPLIED_CREATURE"
+fi
+
+# Only this run's own outputs are cleared.
 rm -rf "$OUT/sweep" "$OUT/blocks" "$OUT/sweep-score" "$OUT/blocks-score"
 mkdir -p "$OUT"
 
-# Gate on a record file, never on the directory: a directory left behind by an
-# interrupted generator would otherwise look like a corpus.
-if [[ ! -f "$DATA_DIR/0.bin" ]]; then
+if [[ -z "$SUPPLIED_DATA_DIR" ]]; then
   # The generator writes four files of 250 records. Copy them round-robin into
-  # CORPUS_FILES files so scoring cost is not just process start-up.
-  rm -rf "$OUT/corpus-seed"
+  # CORPUS_FILES files so scoring cost is not just process start-up. The
+  # directory is rebuilt each run, so an interrupted run never leaves a partial
+  # corpus behind.
+  rm -rf "$OUT/corpus-seed" "$DATA_DIR"
   "$ROOT/scripts/generate-synthetic-corpus.sh" "$OUT/corpus-seed" \
     '-2.0 * x + 1.0 if i < 5 else 1.0 * x + 0.1'
   mkdir -p "$DATA_DIR"
@@ -81,7 +128,7 @@ if [[ ! -f "$DATA_DIR/0.bin" ]]; then
   done
 fi
 
-if [[ ! -s "$CREATURE" ]]; then
+if [[ -z "$SUPPLIED_CREATURE" ]]; then
   python3 -I - "$CREATURE" "$LAYERS" "$WIDTH" <<'PY'
 import json
 import random
@@ -121,6 +168,11 @@ path.write_text(json.dumps({
     "synapses": synapses,
 }))
 PY
+fi
+
+# Test hook: stop once the inputs are validated and prepared, before the build.
+if [[ "${PREPARE_ONLY:-0}" == 1 ]]; then
+  exit 0
 fi
 
 echo "Building neat_ai_backpropagation (release)..."

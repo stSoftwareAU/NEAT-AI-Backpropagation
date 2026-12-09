@@ -10,6 +10,9 @@ measured result in the README section "Cohort scoring of sweep and block
 candidates (issue #225)" and in `CHANGELOG.md`. It changes no Rust or product
 code. Closes #225.
 
+The script treats a caller-supplied `CREATURE` or `DATA_DIR` as read-only input,
+and the new `scripts/test-run-cohort-scoring-benchmark.sh` covers that.
+
 ## Spec
 
 ### Intent and Rationale
@@ -35,6 +38,15 @@ code. Closes #225.
 - Parity is the script's gate. It exits 1 when cohort scores differ from
   standalone scores by more than `1e-6` relative. It also exits 1 when a
   `--cost MAE` run does not print the `[cohort] fallback to directory mode` line.
+- Supplied inputs are read, never written. `DATA_DIR` and `CREATURE` are
+  generated only when unset, and only inside `OUT`, which the script owns. A
+  supplied `DATA_DIR` must exist and hold `*.bin` files, and a supplied
+  `CREATURE` must be a non-empty file; otherwise the script exits 2 before it
+  writes anything. A supplied path that equals, sits inside or contains a
+  directory the run clears or writes (`OUT/sweep`, `blocks`, `sweep-score`,
+  `blocks-score`, `corpus-seed`, `data`) is also refused with exit 2. The
+  default corpus is rebuilt each run. The earlier gate on `0.bin` is gone,
+  because a real corpus may hold named files (`A-2007.bin`) or start at `1.bin`.
 - The synthetic creature has seeded random weights (3 × 48 `IDENTITY` neurons).
   A symmetric creature hash-conses whole layers into one neuron, which overstated
   sharing in a first prototype run (0.04x activations, even for dense sweeps).
@@ -79,24 +91,30 @@ flowchart LR
 
 ## Test Plan
 
-- `shellcheck -x -s bash scripts/run-cohort-scoring-benchmark.sh` and `bash -n`
-  both passed.
-- `scripts/run-cohort-scoring-benchmark.sh` ran end to end on the head and exited
-  0. The parity gate and the fallback assertion both held.
-- `scripts/check-no-private-repo-references.sh`,
-  `scripts/check-cross-repo-defect-record.sh`, `scripts/spell-check.sh` and
-  `markdownlint-cli2 README.md CHANGELOG.md` all passed.
-- `./quality.sh < /dev/null` exited 1, in
-  `scripts/test-push-branch-changes-action.sh`. Its temporary-repository pushes
-  were refused by the worker's own pre-push hook (`core.hooksPath` set on the
-  command line to `/tmp/vibe-pre-push-…/hooks`, with the error
-  `[PRE_PUSH_BLOCKED] … could not find Cargo.toml in /tmp/tmp.…/work`). This is a
-  worker environment fault in a test this diff does not touch. Quality stops at
-  that step, so I ran the later steps that cover the changed files, listed above.
-  The later Rust test and `cargo deny` steps were not run here; CI runs them, and
-  this diff has no Rust or dependency change.
-- No tests were added or edited. The deliverable is a benchmark script and its
-  recorded result, and no product behaviour changes.
+- New `scripts/test-run-cohort-scoring-benchmark.sh` (20 checks, all passed)
+  runs the script's real preparation step with `PREPARE_ONLY=1`, which stops
+  before the cargo build, and compares file names and checksums afterwards. It
+  covers: a corpus of named files without `0.bin`, one starting at `1.bin` and
+  one holding `0.bin`, each unchanged; a missing, empty or `*.bin`-less
+  `DATA_DIR` and a missing `CREATURE`, each refused with exit 2 and nothing
+  created; a `DATA_DIR` inside `OUT/sweep` and one containing `OUT`, each
+  refused and left intact; and the default run, which rebuilds `OUT/data`
+  (removing a stale file) and writes the creature. It is wired into
+  `quality.sh` and the CI workflow.
+- `shellcheck -x -s bash` on the benchmark script, the new test and
+  `quality.sh` is clean. `scripts/spell-check.sh` and
+  `markdownlint-cli2 README.md CHANGELOG.md` passed.
+- The earlier end-to-end run of `scripts/run-cohort-scoring-benchmark.sh` on the
+  synthetic inputs (parity gate and fallback assertion both held) produced the
+  table above. The input handling changed afterwards, and the generated inputs
+  are the same (same generator, seed and file count), so the numbers stand. The
+  script was not re-run end to end after this change, because no `rust_scorer`
+  build is available in this container.
+- `./quality.sh` was not run to completion. An earlier run stopped in
+  `scripts/test-push-branch-changes-action.sh` because the worker's own
+  pre-push hook refused that test's temporary-repository pushes, an environment
+  fault in a test this diff does not touch. CI runs the full gate.
+- No existing test was removed or weakened.
 
 ## Not done / remaining risk
 

@@ -751,6 +751,12 @@ standalone scores by more than 1e-6 relative.
 scripts/run-cohort-scoring-benchmark.sh path/to/rust_scorer
 ```
 
+`CREATURE` and `DATA_DIR` may point at production inputs. They are only read:
+the script never generates into or modifies them, exits 2 before writing
+anything when `DATA_DIR` holds no `*.bin` files or `CREATURE` is missing, and
+refuses a path that overlaps a directory under `OUT` that the run clears.
+Unset, the synthetic creature and corpus are generated inside `OUT`.
+
 Indicative timings from a shared, parallel container host, scorer built
 from NEAT-AI-scorer commit `c6af5d9` with thin LTO; layered forward-only
 creature (3 x 48 `IDENTITY` neurons, seeded random weights), 12,500
