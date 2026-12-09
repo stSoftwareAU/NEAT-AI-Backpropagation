@@ -182,6 +182,11 @@ jobs:
           set -euo pipefail
           ./scripts/test-generate-synthetic-corpus.sh
 
+      - name: Validate the cohort scoring benchmark's input handling
+        run: |
+          set -euo pipefail
+          ./scripts/test-run-cohort-scoring-benchmark.sh
+
       # The three pushing workflows share one push credential recipe; this is
       # what keeps it single (Issue #164).
       - name: Validate the shared push-branch-changes composite action

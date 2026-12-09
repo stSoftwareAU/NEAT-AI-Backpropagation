@@ -157,6 +157,9 @@ echo "Validating scripts/runlib.sh already-installed contract (issue #152)..."
 echo "Validating the shared synthetic corpus generator (issue #178)..."
 ./scripts/test-generate-synthetic-corpus.sh
 
+echo "Validating the cohort scoring benchmark's input handling (issue #225)..."
+./scripts/test-run-cohort-scoring-benchmark.sh
+
 echo "Checking formatting..."
 cargo fmt --all -- --check
 
