@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `scripts/run-cohort-scoring-benchmark.sh` benchmarks `rust_scorer --cohort`
+  against standalone and directory scoring on the candidates one `sweep` and one
+  `blocks` run emit (issue #225). It gates on cohort scores matching standalone
+  scores, and the README section "Cohort scoring of sweep and block candidates"
+  records the measured result. No product code changes.
 - The cooperative train deadline reaches the C ABI and the CLI (issue #214). The
   C ABI request gains an optional `"deadlineEpochMs"`, a non-negative integer in
   whole milliseconds since the Unix epoch; `null` or omitted is unbounded. The

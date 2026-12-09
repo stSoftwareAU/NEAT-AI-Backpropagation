@@ -733,6 +733,71 @@ drives the accumulate engine — `compare`, `gradient-check`, `sweep`, and
 `train` — through the shared
 `creature_io::load_forward_only_creature` loader (issue #54).
 
+### Cohort scoring of sweep and block candidates (issue #225)
+
+`rust_scorer --cohort <dir> <data>` (NEAT-AI-scorer#683) scores a
+directory of creatures in one pass. `scripts/run-cohort-scoring-benchmark.sh`
+runs `sweep` and `blocks` once each (no extra accumulate scan) and scores
+every emitted candidate plus the incumbent three ways: one scorer process
+per creature (the per-candidate path `blocks --scorer` uses), one
+`rust_scorer <dir>` call (the batch path `score_creatures` uses) and one
+`--cohort` call. Cohort mode hosts MSE/RMSE only, forward-only creatures
+only, no HYPOT/HYPOTv2/MEAN neurons and at most 65,536 union nodes;
+otherwise it prints `[cohort] fallback to directory mode: <reason>` and
+scores as a directory. The script exits 1 if cohort scores differ from
+standalone scores by more than 1e-6 relative.
+
+```bash
+scripts/run-cohort-scoring-benchmark.sh path/to/rust_scorer
+```
+
+Indicative timings from a shared, parallel container host, scorer built
+from NEAT-AI-scorer commit `c6af5d9` with thin LTO; layered forward-only
+creature (3 x 48 `IDENTITY` neurons, seeded random weights), 12,500
+records, median of 3 rounds:
+
+| Candidates | Creatures | Standalone | Directory | Cohort | Activations vs directory | Synapses vs directory |
+| ---------- | --------- | ---------- | --------- | ------ | ------------------------ | --------------------- |
+| `sweep` (dense) | 9 | 0.129 s | 0.075 s | 0.045 s | 1.00x | 1.00x |
+| `blocks` (sparse) | 11 | 0.159 s | 0.077 s | 0.048 s | 0.66x | 0.90x |
+
+The ratios are cohort divided by directory, so lower is better. Cohort
+scores were bit-identical to standalone scores and the ranking was
+identical. A `--cost MAE` run fell back to directory mode (one
+`[cohort] fallback` line on stderr) and took about 0.10 s (`sweep`) and
+0.11 s (`blocks`), against 0.075 s and 0.077 s for MSE directory mode. The
+gap includes the different cost function, so it bounds the fallback
+overhead rather than isolating it.
+
+The same run measured the realised gain. The single accumulate pass took
+1.59 s for `sweep` and 1.58 s for `blocks`. Realised gain per elapsed hour
+is the best score delta × 3600 / (accumulate + scoring seconds):
+
+| Candidates | Standalone | Directory | Cohort |
+| ---------- | ---------- | --------- | ------ |
+| `sweep` | 104.9 | 108.4 | 110.3 |
+| `blocks` | 9.51 | 9.99 | 10.17 |
+
+Cohort scoring is about 1.6x faster than directory mode and 2.9–3.3x
+faster than standalone. On this fixture, though, the one accumulate pass
+dominates elapsed time, so realised gain per hour rises only about 2% over
+directory mode and about 5–7% over standalone. The scoring share grows
+with corpus and candidate count, which is where the cohort saving would
+show.
+
+- Sparse block candidates share more than dense sweep candidates: a sweep
+  moves every gene, so nothing is shared, yet cohort is still faster.
+- In a densely layered creature the dirty cone of one changed neuron is
+  everything downstream, which bounds how much a block can share.
+
+Cohort scoring is a measured but small improvement for these candidates, and
+this issue changes no product code. `blocks --scorer` scores each candidate in its own
+process so it can charge per-candidate scorer seconds to the issue #108
+arm comparison, and `ladder` (`score_creatures`) cannot pass `--cohort` to
+scorers released before NEAT-AI-scorer#683 without breaking them. The
+benchmark script is the deliverable. Acceptance and deadlines are
+unchanged.
+
 ### Gradient diagnostics by gene class and squash (issue #107)
 
 A NEAT creature is heterogeneous. One whole-creature sign-agreement
