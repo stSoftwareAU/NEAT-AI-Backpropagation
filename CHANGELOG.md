@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   CostFX comes from `neat-core` and needs five outputs; other widths are
   refused. A cost other than MSE under scorer-guided acceptance is refused, and
   an unknown cost name is an invalid request.
+- `neat-core` pin moves to `v0.37.4`, which brings `cost_fx_sum_batch_packed`
+  and keeps LogSigmoid and Sqrt unsquash finite, so large hidden LogSigmoid
+  creatures no longer stop on a non-finite target pre-activation.
 - `scripts/run-cohort-scoring-benchmark.sh` benchmarks `rust_scorer --cohort`
   against standalone and directory scoring on the candidates one `sweep` and one
   `blocks` run emit (issue #225). It gates on cohort scores matching standalone
