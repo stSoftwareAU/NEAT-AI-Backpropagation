@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `train` honours NEAT-AI's `targetError` (NEAT-AI #4241): the C ABI request
+  gains an optional `"targetError"` and the CLI gains `--target-error`. After
+  each epoch, once the best error so far, measured with the run's cost, is at or
+  below the target, the run stops; at least one epoch always runs. A negative or
+  non-finite value is refused. The journal's run header echoes it, and the
+  capability probe gains a `targetError` block so NEAT-AI sends the field only
+  to a library that understands it. `tests/target_error.rs` covers the stop,
+  the full run, the refusal and the probe.
 - `train` measures its error with the caller's cost (NEAT-AI #4241): the C ABI
   request gains an optional `"cost"` and the CLI gains `--cost`, taking `MSE`
   (the default), `MAE`, `RMSE` or `CostFX`. The cost decides the baseline, every
