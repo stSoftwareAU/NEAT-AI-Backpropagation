@@ -67,13 +67,14 @@ fn train(
     data: &Path,
     out: &Path,
     config: &BackpropConfig,
+    epochs: u64,
     accept_always: bool,
 ) -> Result<TrainResult, String> {
     run_train(TrainRequest {
         creature: TrainCreature::Path(creature_path),
         training_data: data,
         config,
-        epochs: 2,
+        epochs,
         max_records: None,
         seed: 1,
         disable_random_samples: true,
@@ -99,7 +100,8 @@ fn train_refuses_to_return_a_creature_with_a_non_finite_bias() {
     let (dir, creature_path, data) = fixture(&[(1.0, 2.0), (2.0, 4.0)]);
     let out = dir.path().join("out");
 
-    let err = train(&creature_path, &data, &out, &diverging_config(), true)
+    // One epoch: the diverged creature reaches the output gate.
+    let err = train(&creature_path, &data, &out, &diverging_config(), 1, true)
         .expect_err("a non-finite bias must not escape");
 
     assert!(
@@ -109,10 +111,30 @@ fn train_refuses_to_return_a_creature_with_a_non_finite_bias() {
     // The training run that produced it is named, along with neat-core's own
     // reason, message and offending neuron index.
     assert!(err.contains("train run in"), "{err}");
-    assert!(err.contains("after 2 epochs"), "{err}");
+    assert!(err.contains("after 1 epochs"), "{err}");
     assert!(err.contains("bias"), "{err}");
     assert!(err.contains("neuron index"), "{err}");
 
+    assert!(
+        !out.join("best.json").exists(),
+        "an invalid creature must not reach best.json"
+    );
+}
+
+/// A second epoch over a diverged creature never trains on its non-finite
+/// bias: neat-core's backprop loop refuses it, naming the neuron, so the run
+/// fails before the output gate and still writes nothing (neat-core #930).
+#[test]
+fn backprop_refuses_to_train_on_a_non_finite_bias() {
+    let (dir, creature_path, data) = fixture(&[(1.0, 2.0), (2.0, 4.0)]);
+    let out = dir.path().join("out");
+
+    let err = train(&creature_path, &data, &out, &diverging_config(), 2, true)
+        .expect_err("a non-finite bias must not be trained on");
+
+    assert!(err.contains("backprop refused training record"), "{err}");
+    assert!(err.contains("non-finite current bias"), "{err}");
+    assert!(err.contains("neuron"), "{err}");
     assert!(
         !out.join("best.json").exists(),
         "an invalid creature must not reach best.json"
@@ -131,6 +153,7 @@ fn a_healthy_train_run_passes_the_gate_unchanged() {
         &data,
         &out,
         &BackpropConfig::default(),
+        2,
         false,
     )
     .expect("a healthy run must pass");
@@ -158,6 +181,7 @@ fn a_healthy_train_run_passes_the_gate_unchanged() {
         &data,
         &again,
         &BackpropConfig::default(),
+        2,
         false,
     )
     .expect("a healthy run must pass");
