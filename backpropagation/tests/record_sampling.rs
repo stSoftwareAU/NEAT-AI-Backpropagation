@@ -93,6 +93,7 @@ fn train_baseline_mse(
         trust_region: TrustRegion::default(),
         trace_store: None,
         cost: TrainCost::Mse,
+        output_weights: None,
         disable_random_samples,
     })
     .unwrap()

@@ -87,6 +87,7 @@ fn train(
         trust_region: TrustRegion::default(),
         trace_store: trace_store.map(PathBuf::as_path),
         cost: TrainCost::Mse,
+        output_weights: None,
     })
     .unwrap();
 }

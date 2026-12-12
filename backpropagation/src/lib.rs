@@ -46,7 +46,7 @@ pub use compare::{
     CompareDiffReport, CompareDump, NeuronCompare, SynapseCompare, build_compare_dump,
     diff_compare_dumps,
 };
-pub use cost::TrainCost;
+pub use cost::{OUTPUT_WEIGHTS_COSTS, TrainCost, TrainMeasure};
 pub use creature_io::{
     FORWARD_ONLY_REQUIRED, ObservationWidth, check_observation_width, load_forward_only_creature,
     parse_forward_only_creature,
@@ -78,7 +78,7 @@ pub use mse::{
 pub use propagate_layout::{
     AccumulateReport, Accumulation, NeuronTraceStats, PropagateLayout,
     accumulate_creature_learning, accumulate_creature_learning_report,
-    accumulate_creature_learning_selected, accumulate_creature_learning_until,
+    accumulate_creature_learning_selected, accumulate_creature_learning_until, weighted_expected,
 };
 pub use sampling::{
     FileSample, RecordCursor, RecordSample, RecordSelection, plan_record_sample,

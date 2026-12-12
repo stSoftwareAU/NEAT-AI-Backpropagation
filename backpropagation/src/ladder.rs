@@ -233,7 +233,7 @@ pub(crate) fn run_ladder_epoch(req: LadderEpochRequest<'_>) -> Result<LadderRun,
         let candidate = applied.candidate;
         let mut net = compile_creature(&candidate).map_err(|e| e.to_string())?;
         let measured = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &candidate,
             &mut net,
             req.training_data,

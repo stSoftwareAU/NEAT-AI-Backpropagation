@@ -224,6 +224,7 @@ fn train_within(
         trust_region,
         trace_store: None,
         cost: TrainCost::Mse,
+        output_weights: None,
     })
 }
 

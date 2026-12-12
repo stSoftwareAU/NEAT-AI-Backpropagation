@@ -103,6 +103,7 @@ fn train(creature_path: &Path, data: &Path, out: &Path) -> Result<TrainResult, S
         trust_region: TrustRegion::default(),
         trace_store: None,
         cost: TrainCost::Mse,
+        output_weights: None,
     })
 }
 

@@ -147,6 +147,7 @@ fn request<'a>(
         step_scale_ladder: setup.ladder.as_slice(),
         trace_store: setup.trace_store.as_deref(),
         cost: TrainCost::Mse,
+        output_weights: None,
     }
 }
 

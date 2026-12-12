@@ -1,11 +1,12 @@
 //! A creature's error over a `.bin` training directory: mean squared error,
-//! or another [`TrainCost`] for `train` (NEAT-AI #4241).
+//! or another [`TrainCost`] for `train` (NEAT-AI #4241), optionally weighted
+//! per output ([`TrainMeasure`]).
 //!
 //! The loss maths lives in `neat-core`; this module only maps the creature's
 //! shape onto core's streaming helper and keeps the fail-loud empty-corpus
 //! contract that `train` and `sweep` rely on (issue #32).
 
-use crate::cost::TrainCost;
+use crate::cost::{TrainCost, TrainMeasure};
 use crate::deadline::Deadline;
 use crate::sampling::{RecordCursor, RecordSelection};
 use neat_core::{
@@ -149,7 +150,7 @@ pub fn compute_mse_selected(
 /// batch.
 #[allow(clippy::too_many_arguments)]
 fn scan_batched(
-    cost: TrainCost,
+    measure: TrainMeasure<'_>,
     creature: &CreatureExport,
     network: &mut CompiledNetwork,
     training_data: &Path,
@@ -194,7 +195,7 @@ fn scan_batched(
                 complete: false,
             });
         }
-        sum_error += cost.sum_batch_packed(
+        sum_error += measure.sum_batch_packed(
             network,
             &packed,
             creature.input,
@@ -223,7 +224,7 @@ fn sampled_mse(
     selection: RecordSelection<'_>,
 ) -> Result<(f64, u64), String> {
     let scan = scan_batched(
-        TrainCost::Mse,
+        TrainCost::Mse.into(),
         creature,
         network,
         training_data,
@@ -238,26 +239,28 @@ fn sampled_mse(
     Ok((scan.sum_error / scan.count as f64, scan.count))
 }
 
-/// The error of a creature under `cost` over a record selection.
+/// The error of a creature under `measure` over a record selection.
 ///
-/// [`TrainCost::Mse`] is exactly [`compute_mse_selected`]. Every other cost
-/// scores the selection in batches through core's fused helper for that cost.
+/// Plain MSE (no weights, or every weight `1.0`) is exactly
+/// [`compute_mse_selected`]. Every other measure scores the selection in
+/// batches through core's fused helper for that cost, weighted when weights
+/// are set.
 ///
 /// # Errors
-/// The selection scores no records, or the cost cannot measure this creature
-/// (CostFX needs five outputs).
+/// The selection scores no records, or the measure cannot measure this
+/// creature (CostFX needs five outputs; weights need one per output).
 pub fn compute_error_selected(
-    cost: TrainCost,
+    measure: TrainMeasure<'_>,
     creature: &CreatureExport,
     network: &mut CompiledNetwork,
     training_data: &Path,
     selection: RecordSelection<'_>,
 ) -> Result<(f64, u64), String> {
-    if cost == TrainCost::Mse {
+    if measure.is_plain_mse() {
         return compute_mse_selected(creature, network, training_data, selection);
     }
     let scan = scan_batched(
-        cost,
+        measure,
         creature,
         network,
         training_data,
@@ -267,9 +270,9 @@ pub fn compute_error_selected(
         None,
     )?;
     if scan.count == 0 {
-        return Err(format!("{cost}: no training records scored"));
+        return Err(format!("{measure}: no training records scored"));
     }
-    Ok((cost.finalise(scan.sum_error, scan.count), scan.count))
+    Ok((measure.finalise(scan.sum_error, scan.count), scan.count))
 }
 
 /// [`compute_error_selected`] that checks a deadline between record batches.
@@ -288,7 +291,7 @@ pub fn compute_error_selected(
 /// As [`compute_mse_selected`]: the selection scores no records and the
 /// deadline did not interrupt the scan.
 pub fn compute_mse_until(
-    cost: TrainCost,
+    measure: TrainMeasure<'_>,
     creature: &CreatureExport,
     network: &mut CompiledNetwork,
     training_data: &Path,
@@ -297,11 +300,11 @@ pub fn compute_mse_until(
 ) -> Result<ErrorMeasure, String> {
     let Some(deadline) = deadline else {
         let (mse, records) =
-            compute_error_selected(cost, creature, network, training_data, selection)?;
+            compute_error_selected(measure, creature, network, training_data, selection)?;
         return Ok(ErrorMeasure::Full { mse, records });
     };
     let scan = scan_batched(
-        cost,
+        measure,
         creature,
         network,
         training_data,
@@ -312,10 +315,10 @@ pub fn compute_mse_until(
     )?;
     if scan.complete {
         if scan.count == 0 {
-            return Err(format!("{cost}: no training records scored"));
+            return Err(format!("{measure}: no training records scored"));
         }
         return Ok(ErrorMeasure::Full {
-            mse: cost.finalise(scan.sum_error, scan.count),
+            mse: measure.finalise(scan.sum_error, scan.count),
             records: scan.count,
         });
     }
@@ -323,12 +326,12 @@ pub fn compute_mse_until(
         return Ok(ErrorMeasure::Unmeasured);
     }
     Ok(ErrorMeasure::Partial {
-        mse: cost.finalise(scan.sum_error, scan.count),
+        mse: measure.finalise(scan.sum_error, scan.count),
         records: scan.count,
     })
 }
 
-/// Forward error under `cost` over only the first `records` records of
+/// Forward error under `measure` over only the first `records` records of
 /// `selection`.
 ///
 /// This is the bounded post-deadline comparison scan: it takes the same
@@ -339,7 +342,7 @@ pub fn compute_mse_until(
 /// The first `records` records of the selection score none, which is the same
 /// `"MSE: no training records scored"` error as [`compute_mse_selected`].
 pub fn compute_mse_first(
-    cost: TrainCost,
+    measure: TrainMeasure<'_>,
     creature: &CreatureExport,
     network: &mut CompiledNetwork,
     training_data: &Path,
@@ -347,7 +350,7 @@ pub fn compute_mse_first(
     records: u64,
 ) -> Result<(f64, u64), String> {
     let scan = scan_batched(
-        cost,
+        measure,
         creature,
         network,
         training_data,
@@ -357,9 +360,9 @@ pub fn compute_mse_first(
         None,
     )?;
     if scan.count == 0 {
-        return Err(format!("{cost}: no training records scored"));
+        return Err(format!("{measure}: no training records scored"));
     }
-    Ok((cost.finalise(scan.sum_error, scan.count), scan.count))
+    Ok((measure.finalise(scan.sum_error, scan.count), scan.count))
 }
 
 #[cfg(test)]
@@ -475,7 +478,7 @@ mod tests {
         )
         .unwrap();
         let measured = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -501,7 +504,7 @@ mod tests {
         )
         .unwrap();
         let sampled = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -530,7 +533,7 @@ mod tests {
             reads.get()
         });
         let measured = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -568,7 +571,7 @@ mod tests {
             reads.get()
         });
         let measured = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -594,7 +597,7 @@ mod tests {
             0
         });
         let measured = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -635,7 +638,7 @@ mod tests {
             reads.get()
         });
         let measured = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -652,7 +655,7 @@ mod tests {
 
         let never = Deadline::with_clock(u64::MAX, || 0);
         let full = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -673,7 +676,7 @@ mod tests {
         let mut network = compile_creature(&creature).unwrap();
 
         let (first, first_n) = compute_mse_first(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
@@ -695,7 +698,7 @@ mod tests {
         let mut network = compile_creature(&creature).unwrap();
         let never = Deadline::with_clock(u64::MAX, || 0);
         let err = compute_mse_until(
-            TrainCost::Mse,
+            TrainCost::Mse.into(),
             &creature,
             &mut network,
             dir.path(),
