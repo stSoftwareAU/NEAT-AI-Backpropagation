@@ -1118,7 +1118,7 @@ subcommand prints the capability JSON to stdout.
 CLI prints the same JSON from `capabilities`:
 
 ```json
-{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"}}}
+{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]}}}
 ```
 
 The ABI version stays `1`, because the change is additive. A caller must not
@@ -1218,6 +1218,27 @@ that cost's error, and the response and the journal's run header echo `cost`.
 - An unknown name is rejected as an invalid request, never read as MSE.
 - Probe the `cost` capability before sending `cost`: an older library rejects
   the field.
+
+`outputWeights` weights each output of a multi-output creature, such as one
+forecast per horizon with each horizon on its own scale. It takes one
+positive, finite weight per creature output; the CLI takes the same as
+`train --output-weights w1,w2,…`. Output `i`'s squared error is multiplied by
+its weight, then the mean is taken over outputs (`neat-core`'s
+`weighted_mse_record`). The weights apply to judging and to training alike:
+the baseline, every candidate and the best are measured with the weighted
+cost, and each output's blame is seeded as `w · (target − activation)`, so the
+gradient descends the same weighted MSE.
+
+- Weights apply to cost `"MSE"` and `"RMSE"` (the square root of the weighted
+  mean). Any other cost is refused, as are weights under scorer-guided
+  acceptance and weights that are not one positive, finite weight per output.
+  Nothing is silently ignored.
+- Every weight `1.0` trains exactly as no weights: the same figures and the
+  same creature, bit for bit.
+- The response and the journal's run header echo `outputWeights` beside
+  `cost`; an unweighted run carries no `outputWeights` key.
+- Probe the `outputWeights` capability before sending the field: an older
+  library rejects it.
 
 The response carries `bestCreatureJson` (the exact bytes written to
 `best.json`), `acceptedEpochs`, the `bestPath` / `journalPath` written, the

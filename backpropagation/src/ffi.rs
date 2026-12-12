@@ -28,7 +28,7 @@
 //! for the C declarations.
 
 use crate::backprop::{ApplyOptions, BackpropConfig, LearningRateStrategy};
-use crate::cost::TrainCost;
+use crate::cost::{OUTPUT_WEIGHTS_COSTS, TrainCost, TrainMeasure};
 use crate::deadline::{Deadline, TimeoutPhase};
 use crate::mse::ErrorMeasure;
 use crate::scorer::ScoreResult;
@@ -285,6 +285,13 @@ pub struct TrainAbiRequest {
     /// (default), `"MAE"`, `"RMSE"` or `"CostFX"`. Any other name is refused.
     #[serde(default)]
     pub cost: TrainCost,
+    /// Optional per-output weights for `cost`: one positive, finite weight per
+    /// creature output. Each output's squared error is multiplied by its
+    /// weight before the mean over outputs, when judging and when training.
+    /// Needs `cost` `"MSE"` or `"RMSE"` and plain acceptance; anything else is
+    /// refused. Absent or `null` is unweighted.
+    #[serde(default)]
+    pub output_weights: Option<Vec<f32>>,
 }
 
 impl Default for TrainAbiRequest {
@@ -317,6 +324,7 @@ impl Default for TrainAbiRequest {
             trace_store: None,
             deadline_epoch_ms: None,
             cost: TrainCost::Mse,
+            output_weights: None,
         }
     }
 }
@@ -403,6 +411,10 @@ pub struct TrainAbiResponse {
     /// The cost every error figure in this response is measured with: the
     /// request's `cost`, `"MSE"` when it gave none (NEAT-AI #4241).
     pub cost: TrainCost,
+    /// The request's `outputWeights`, when it gave them: every error figure in
+    /// this response is then the weighted `cost`. Absent when unweighted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_weights: Option<Vec<f32>>,
     /// Baseline error under `cost` before any apply. Present only when it was
     /// measured over the whole corpus (`baselineMeasure.kind == "full"`);
     /// `null` otherwise. The name predates costs: it is MSE only when `cost`
@@ -496,6 +508,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
             max_backtracks: request.max_backtracks,
             step_scale_ladder: &request.step_scale_ladder,
             cost: request.cost,
+            output_weights: request.output_weights.as_deref(),
             trace_store: request.trace_store.as_deref(),
         },
         deadline.as_ref(),
@@ -503,7 +516,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
 
     Ok(build_train_response(
         result,
-        request.cost,
+        TrainMeasure::new(request.cost, request.output_weights.as_deref()),
         request.epochs,
         &request.output_dir,
         request.trace_store.as_deref(),
@@ -515,11 +528,13 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
 ///
 /// Infallible, since `result` is already a complete outcome. `baselineMse` and
 /// `bestMse` are `Some` only for a `Full` measure, so a partial figure is never
-/// labelled a full-corpus score. `deadline_epoch_ms` is the deadline the run was
-/// given, if any, and is echoed in `timeout` when the run timed out.
+/// labelled a full-corpus score. `measure` is the cost and output weights the
+/// run measured with, echoed as `cost` and `outputWeights`. `deadline_epoch_ms`
+/// is the deadline the run was given, if any, and is echoed in `timeout` when
+/// the run timed out.
 pub fn build_train_response(
     result: TrainResult,
-    cost: TrainCost,
+    measure: TrainMeasure<'_>,
     epochs: u64,
     output_dir: &Path,
     trace_store: Option<&Path>,
@@ -555,7 +570,8 @@ pub fn build_train_response(
         abi_version: NEAT_BACKPROP_ABI_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
         best_creature_json: result.best_json,
-        cost,
+        cost: measure.cost,
+        output_weights: measure.output_weights.map(<[f32]>::to_vec),
         baseline_mse: result.baseline.full_mse(),
         best_mse: result.best.full_mse(),
         baseline_measure: result.baseline.into(),
@@ -596,6 +612,10 @@ pub const NEAT_BACKPROP_DEADLINE_CAPABILITY_VERSION: u32 = 1;
 /// (NEAT-AI #4241).
 pub const NEAT_BACKPROP_COST_CAPABILITY_VERSION: u32 = 1;
 
+/// Revision of the per-output weights capability advertised by
+/// [`capabilities_json`].
+pub const NEAT_BACKPROP_OUTPUT_WEIGHTS_CAPABILITY_VERSION: u32 = 1;
+
 /// File name the CLI writes the run's [`TrainAbiResponse`] to, inside the output
 /// directory, beside `best.json` (#214).
 pub const TRAIN_RESULT_FILE: &str = "result.json";
@@ -622,6 +642,12 @@ pub fn capabilities_json() -> String {
                     .iter()
                     .map(|c| c.as_str())
                     .collect::<Vec<_>>(),
+            },
+            "outputWeights": {
+                "version": NEAT_BACKPROP_OUTPUT_WEIGHTS_CAPABILITY_VERSION,
+                "requestField": "outputWeights",
+                "cliFlag": "--output-weights",
+                "costs": OUTPUT_WEIGHTS_COSTS.map(TrainCost::as_str),
             }
         }
     })
@@ -1014,6 +1040,15 @@ mod tests {
             })
         );
 
+        assert_eq!(
+            caps["capabilities"]["outputWeights"],
+            serde_json::json!({
+                "version": 1,
+                "requestField": "outputWeights",
+                "cliFlag": "--output-weights",
+                "costs": ["MSE", "RMSE"],
+            })
+        );
         let ptr = neat_backprop_capabilities();
         // SAFETY: the probe returns a static NUL-terminated string.
         let text = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_str().unwrap();

@@ -132,6 +132,7 @@ impl Fixture {
             step_scale_ladder: &[],
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
         })?;
         Ok(out)
     }

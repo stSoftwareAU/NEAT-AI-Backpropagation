@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `train` takes per-output weights: the C ABI request gains an optional
+  `"outputWeights"` and the CLI gains `--output-weights w1,w2,…`, one positive,
+  finite weight per creature output. Each output's squared error is multiplied
+  by its weight before the mean over outputs (`neat-core`'s weighted MSE), so a
+  multi-output creature with outputs on different scales, such as GRQ's FX
+  creatures with one output per forecast horizon, is judged *and* trained with
+  the weighted MSE: the baseline, every candidate, a partial epoch's
+  verification and the best use it, and each output's blame is seeded as
+  `w · (target − activation)`. Weights apply to cost MSE or RMSE; another cost,
+  scorer-guided acceptance, a wrong count or a weight that is not positive and
+  finite is refused before training starts. Every weight `1.0` trains exactly
+  as no weights. The response and the journal's run header echo
+  `outputWeights`, and the capability probe gains an `outputWeights` block.
+  Needs the `neat-core` release that brings `weighted_mse`.
 - `train` measures its error with the caller's cost (NEAT-AI #4241): the C ABI
   request gains an optional `"cost"` and the CLI gains `--cost`, taking `MSE`
   (the default), `MAE`, `RMSE` or `CostFX`. The cost decides the baseline, every
