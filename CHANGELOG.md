@@ -481,6 +481,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The loop is neat-core's fail-loud one, so a record whose backprop meets a
   fault, such as a non-finite bias, now fails the run naming the record and
   the neuron instead of quietly contributing nothing (neat-core #930).
+  The neat-core pin moves from `v0.31.11` to `v0.37.2`, the first release
+  with that loop.
 
 - Reclaim owned Cargo build output on success, failure and interruption while
   preserving active builds, shared targets and reusable data.
