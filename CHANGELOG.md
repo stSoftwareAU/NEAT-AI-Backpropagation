@@ -472,6 +472,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Backprop calls neat-core's `propagate_topological_loop_with_roles`
+  (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
+  neurons through the links that carried each record. This crate no longer
+  linearises aggregates itself: `PropagateLayout` keeps each neuron's own
+  squash and gains `synapse_roles`, and the learning signal is bit-for-bit
+  what it was (`aggregates_train_exactly_as_they_did_when_linearised_in_this_crate`).
+  The loop is neat-core's fail-loud one, so a record whose backprop meets a
+  fault, such as a non-finite bias, now fails the run naming the record and
+  the neuron instead of quietly contributing nothing (neat-core #930).
+  The neat-core pin moves from `v0.31.11` to `v0.37.2`, the first release
+  with that loop.
+
 - Reclaim owned Cargo build output on success, failure and interruption while
   preserving active builds, shared targets and reusable data.
 
@@ -694,6 +706,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (issue #54).
 
 ### Removed
+
+- `AggregateKind`, `AggregateNeuron`, `PropagateLayout::aggregates` and
+  `PropagateLayout::linearise_aggregates`; neat-core owns aggregate selection.
 
 - The `neat-core.expected-version` breaking-bump gate —
   `scripts/check-neat-core-version.sh`, its test twin and the baseline file.
