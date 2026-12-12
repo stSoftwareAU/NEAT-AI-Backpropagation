@@ -11,6 +11,7 @@ pub mod backprop;
 pub mod blocks;
 pub mod blockwise;
 pub mod compare;
+pub mod cost;
 pub mod creature_io;
 pub mod deadline;
 pub mod ffi;
@@ -45,6 +46,7 @@ pub use compare::{
     CompareDiffReport, CompareDump, NeuronCompare, SynapseCompare, build_compare_dump,
     diff_compare_dumps,
 };
+pub use cost::TrainCost;
 pub use creature_io::{
     FORWARD_ONLY_REQUIRED, ObservationWidth, check_observation_width, load_forward_only_creature,
     parse_forward_only_creature,
@@ -70,7 +72,8 @@ pub use ladder::{
     validate_step_scale_ladder,
 };
 pub use mse::{
-    ErrorMeasure, compute_mse, compute_mse_first, compute_mse_selected, compute_mse_until,
+    ErrorMeasure, compute_error_selected, compute_mse, compute_mse_first, compute_mse_selected,
+    compute_mse_until,
 };
 pub use propagate_layout::{
     AccumulateReport, Accumulation, NeuronTraceStats, PropagateLayout,

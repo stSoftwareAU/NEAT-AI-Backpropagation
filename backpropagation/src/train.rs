@@ -11,6 +11,7 @@ use crate::backprop::{
     ApplyDeltaCounts, ApplyOptions, BackpropConfig, calculate_learning_rate, count_apply_deltas,
     effective_step_scale,
 };
+use crate::cost::TrainCost;
 use crate::creature_io::{ObservationWidth, parse_forward_only_creature};
 use crate::deadline::{Deadline, TimeoutPhase};
 use crate::ladder::{
@@ -149,6 +150,10 @@ pub struct TrainJournalHeader {
     /// number a total gain is measured from.
     #[serde(default)]
     pub baseline_score: Option<f64>,
+    /// The cost every error figure in this journal is measured with
+    /// (NEAT-AI #4241). Absent in journals written before costs: MSE.
+    #[serde(default)]
+    pub cost: TrainCost,
 }
 
 /// One epoch line in the journal.
@@ -393,6 +398,10 @@ pub struct TrainRequest<'a> {
     /// acceptance it is refused rather than silently ignored — and every rung
     /// must be finite and within `(0, 1]`.
     pub step_scale_ladder: &'a [f64],
+    /// The cost the baseline, every candidate and the best are measured with
+    /// (NEAT-AI #4241). [`TrainCost::Mse`] is the historical measure. Any other
+    /// cost needs plain acceptance: the scorer judges with its own cost.
+    pub cost: TrainCost,
     /// Optional NEAT-AI `traceStore` directory (issue #78).
     ///
     /// When set, every epoch writes a `CreatureTrace`: an epoch that lowered
@@ -422,6 +431,13 @@ fn resolve_scorer_acceptance<'a>(
     };
     if !req.step_scale_ladder.is_empty() {
         validate_step_scale_ladder(req.step_scale_ladder)?;
+    }
+    if req.cost != TrainCost::Mse {
+        return Err(format!(
+            "cost {} only applies to plain acceptance — scorer-guided acceptance judges with \
+             the scorer's own cost",
+            req.cost
+        ));
     }
     let Some(scorer) = req.scorer else {
         return Err(
@@ -514,7 +530,9 @@ fn mse_verdict(improved: bool, accept_always: bool) -> AcceptReason {
 /// the incumbent over the first `measured_records` records, capped at
 /// `PARTIAL_VERIFY_RECORDS`. Both figures are real measurements over the same
 /// records, so the verdict never compares a partial figure with a full one.
+#[allow(clippy::too_many_arguments)]
 fn partial_outcome(
+    cost: TrainCost,
     incumbent: &CreatureExport,
     applied: TrustRegionApply,
     measured_records: u64,
@@ -525,10 +543,17 @@ fn partial_outcome(
 ) -> Result<EpochOutcome, String> {
     let verify = measured_records.min(PARTIAL_VERIFY_RECORDS);
     let mut before_net = compile_creature(incumbent).map_err(|e| e.to_string())?;
-    let (before_mse, _) =
-        compute_mse_first(incumbent, &mut before_net, training_data, selection, verify)?;
+    let (before_mse, _) = compute_mse_first(
+        cost,
+        incumbent,
+        &mut before_net,
+        training_data,
+        selection,
+        verify,
+    )?;
     let mut after_net = compile_creature(&applied.candidate).map_err(|e| e.to_string())?;
     let (after_mse, records) = compute_mse_first(
+        cost,
         &applied.candidate,
         &mut after_net,
         training_data,
@@ -636,6 +661,7 @@ pub fn run_train_until(
         ErrorMeasure::Unmeasured
     } else {
         let measured = compute_mse_until(
+            req.cost,
             &incumbent,
             &mut network,
             req.training_data,
@@ -693,6 +719,7 @@ pub fn run_train_until(
         outputs_only: req.apply.outputs_only,
         acceptance: req.acceptance,
         baseline_score: baseline_score.as_ref().map(|s| s.score),
+        cost: req.cost,
     };
     let mut journal = String::new();
     journal.push_str(&serde_json::to_string(&header).map_err(|e| e.to_string())?);
@@ -806,6 +833,7 @@ pub fn run_train_until(
                 req.trust_region,
             )?;
             Some(partial_outcome(
+                req.cost,
                 &incumbent,
                 applied,
                 report.records,
@@ -855,6 +883,7 @@ pub fn run_train_until(
                 let mut cand_net =
                     compile_creature(&applied.candidate).map_err(|e| e.to_string())?;
                 let measured = compute_mse_until(
+                    req.cost,
                     &applied.candidate,
                     &mut cand_net,
                     req.training_data,
@@ -871,6 +900,7 @@ pub fn run_train_until(
                             break None;
                         }
                         break Some(partial_outcome(
+                            req.cost,
                             &incumbent,
                             applied,
                             records,
@@ -890,6 +920,7 @@ pub fn run_train_until(
                             break None;
                         }
                         break Some(partial_outcome(
+                            req.cost,
                             &incumbent,
                             applied,
                             report.records,
@@ -1282,6 +1313,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1339,6 +1371,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
         })
         .unwrap();
 
@@ -1398,6 +1431,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1449,6 +1483,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1513,6 +1548,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1533,6 +1569,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1635,6 +1672,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap()
@@ -1727,6 +1765,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1781,6 +1820,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1849,6 +1889,7 @@ mod tests {
             step_scale_ladder: &[],
             trust_region: TrustRegion::default(),
             trace_store: None,
+            cost: TrainCost::Mse,
             disable_random_samples: false,
         })
         .unwrap_err();

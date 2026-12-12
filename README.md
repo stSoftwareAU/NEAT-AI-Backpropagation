@@ -1118,7 +1118,7 @@ subcommand prints the capability JSON to stdout.
 CLI prints the same JSON from `capabilities`:
 
 ```json
-{"abiVersion":1,"version":"<crate version>","capabilities":{"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"}}}
+{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"}}}
 ```
 
 The ABI version stays `1`, because the change is additive. A caller must not
@@ -1200,6 +1200,24 @@ default. It is an absolute deadline in whole milliseconds since the Unix
 epoch, a non-negative integer. `null` or omitted is unbounded. Any other
 value is rejected with status `1`. See
 [Deadline in the C ABI and CLI](#deadline-in-the-c-abi-and-cli-issue-214).
+
+`cost` (NEAT-AI #4241) picks the error the run measures: `"MSE"` (the
+default), `"MAE"`, `"RMSE"` or `"CostFX"`, matching GRQ's cost names. The CLI
+takes the same names as `train --cost`. The cost decides the baseline, every
+candidate and the best epoch; the gradient stays plain target − activation, as
+it was in NEAT-AI's TypeScript trainer. `baselineMse` and `bestMse` then hold
+that cost's error, and the response and the journal's run header echo `cost`.
+
+- RMSE is the square root of the mean squared error over the records, the
+  scorer's definition, so it ranks candidates exactly as MSE does. NEAT-AI's
+  TypeScript RMSE averaged per-record RMSEs, which weighs large errors less.
+- CostFX is GRQ's FX cost, computed by `neat-core`. It needs a creature with
+  five outputs, one per horizon; any other width is refused.
+- A cost other than MSE applies only under plain acceptance. Scorer-guided
+  acceptance judges with the scorer's own cost, so the pair is refused.
+- An unknown name is rejected as an invalid request, never read as MSE.
+- Probe the `cost` capability before sending `cost`: an older library rejects
+  the field.
 
 The response carries `bestCreatureJson` (the exact bytes written to
 `best.json`), `acceptedEpochs`, the `bestPath` / `journalPath` written, the

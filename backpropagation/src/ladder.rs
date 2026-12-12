@@ -17,6 +17,7 @@ use crate::acceptance::{AcceptReason, ScorerAcceptance};
 use crate::backprop::{
     ApplyDeltaCounts, ApplyOptions, BackpropConfig, LearningSignal, count_apply_deltas,
 };
+use crate::cost::TrainCost;
 use crate::creature_io::ObservationWidth;
 use crate::deadline::{Deadline, TimeoutPhase};
 use crate::mse::{ErrorMeasure, compute_mse_until};
@@ -232,6 +233,7 @@ pub(crate) fn run_ladder_epoch(req: LadderEpochRequest<'_>) -> Result<LadderRun,
         let candidate = applied.candidate;
         let mut net = compile_creature(&candidate).map_err(|e| e.to_string())?;
         let measured = compute_mse_until(
+            TrainCost::Mse,
             &candidate,
             &mut net,
             req.training_data,

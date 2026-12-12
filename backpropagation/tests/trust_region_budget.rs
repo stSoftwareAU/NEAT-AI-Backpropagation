@@ -10,6 +10,7 @@
 //! the trainer actually wrote: the norms it reports, the rescale it applied,
 //! and the parity of an unbudgeted run with the historical fixed-step apply.
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, DEFAULT_STEP_SCALE, TrainCreature, TrainEpochRecord, TrainJournalHeader,
@@ -130,6 +131,7 @@ impl Fixture {
             max_backtracks: 0,
             step_scale_ladder: &[],
             trace_store: None,
+            cost: TrainCost::Mse,
         })?;
         Ok(out)
     }

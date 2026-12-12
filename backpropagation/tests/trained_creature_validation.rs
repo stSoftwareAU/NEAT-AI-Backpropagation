@@ -6,6 +6,7 @@
 //! gate is at output, runs once per completed run, and refuses to write
 //! anything when it fires.
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::sweep::{SweepRequest, run_sweep};
 use neat_ai_backpropagation::train::{
@@ -87,6 +88,7 @@ fn train(
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: None,
+        cost: TrainCost::Mse,
     })
 }
 
