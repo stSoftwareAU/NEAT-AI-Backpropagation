@@ -76,12 +76,15 @@ const char *neat_backprop_version(void);
  * Capability probe (issue #214). Returns static NUL-terminated JSON, valid for
  * the life of the loaded library; do not free it:
  *
- *   {"abiVersion":1,"version":"<crate>","capabilities":{"deadline":{"version":1,
+ *   {"abiVersion":1,"version":"<crate>","capabilities":{"cost":{"version":1,
+ *     "requestField":"cost","cliFlag":"--cost",
+ *     "values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,
  *     "requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms",
  *     "unit":"epochMilliseconds","resultFile":"result.json"}}}
  *
  * A library built before issue #214 does not export this symbol. Probe for it
- * before sending `deadlineEpochMs`.
+ * before sending `deadlineEpochMs`, and for the `cost` capability before
+ * sending `cost` (NEAT-AI #4241).
  */
 const char *neat_backprop_capabilities(void);
 

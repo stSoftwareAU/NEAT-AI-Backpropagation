@@ -28,6 +28,7 @@
 //! for the C declarations.
 
 use crate::backprop::{ApplyOptions, BackpropConfig, LearningRateStrategy};
+use crate::cost::TrainCost;
 use crate::deadline::{Deadline, TimeoutPhase};
 use crate::mse::ErrorMeasure;
 use crate::scorer::ScoreResult;
@@ -36,6 +37,7 @@ use crate::train::{
     TrainCreature, TrainRequest, TrainResult, TrainStatus, resolve_acceptance, run_train_until,
 };
 use crate::trust_region::TrustRegion;
+use clap::ValueEnum;
 use serde::de::{Deserializer, Error as _};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CString, c_char};
@@ -279,6 +281,10 @@ pub struct TrainAbiRequest {
     /// has accepted, and reports `timedOut: true` with a `timeout` record.
     #[serde(default, deserialize_with = "deserialize_deadline_epoch_ms")]
     pub deadline_epoch_ms: Option<u64>,
+    /// The cost the run measures its error with (NEAT-AI #4241): `"MSE"`
+    /// (default), `"MAE"`, `"RMSE"` or `"CostFX"`. Any other name is refused.
+    #[serde(default)]
+    pub cost: TrainCost,
 }
 
 impl Default for TrainAbiRequest {
@@ -310,6 +316,7 @@ impl Default for TrainAbiRequest {
             scorer: None,
             trace_store: None,
             deadline_epoch_ms: None,
+            cost: TrainCost::Mse,
         }
     }
 }
@@ -393,11 +400,16 @@ pub struct TrainAbiResponse {
     pub version: String,
     /// Best creature JSON — the exact bytes written to `best.json`.
     pub best_creature_json: String,
-    /// Baseline MSE before any apply. Present only when it was measured over the
-    /// whole corpus (`baselineMeasure.kind == "full"`); `null` otherwise.
+    /// The cost every error figure in this response is measured with: the
+    /// request's `cost`, `"MSE"` when it gave none (NEAT-AI #4241).
+    pub cost: TrainCost,
+    /// Baseline error under `cost` before any apply. Present only when it was
+    /// measured over the whole corpus (`baselineMeasure.kind == "full"`);
+    /// `null` otherwise. The name predates costs: it is MSE only when `cost`
+    /// is `"MSE"`.
     pub baseline_mse: Option<f64>,
-    /// Best MSE after the run. Present only when it was measured over the whole
-    /// corpus (`bestMeasure.kind == "full"`); `null` otherwise.
+    /// Best error under `cost` after the run. Present only when it was measured
+    /// over the whole corpus (`bestMeasure.kind == "full"`); `null` otherwise.
     pub best_mse: Option<f64>,
     /// How the baseline error was measured: full, partial or unmeasured.
     pub baseline_measure: MeasureReport,
@@ -483,6 +495,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
             accept_always: request.accept_always,
             max_backtracks: request.max_backtracks,
             step_scale_ladder: &request.step_scale_ladder,
+            cost: request.cost,
             trace_store: request.trace_store.as_deref(),
         },
         deadline.as_ref(),
@@ -490,6 +503,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
 
     Ok(build_train_response(
         result,
+        request.cost,
         request.epochs,
         &request.output_dir,
         request.trace_store.as_deref(),
@@ -505,6 +519,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
 /// given, if any, and is echoed in `timeout` when the run timed out.
 pub fn build_train_response(
     result: TrainResult,
+    cost: TrainCost,
     epochs: u64,
     output_dir: &Path,
     trace_store: Option<&Path>,
@@ -540,6 +555,7 @@ pub fn build_train_response(
         abi_version: NEAT_BACKPROP_ABI_VERSION,
         version: env!("CARGO_PKG_VERSION").to_string(),
         best_creature_json: result.best_json,
+        cost,
         baseline_mse: result.baseline.full_mse(),
         best_mse: result.best.full_mse(),
         baseline_measure: result.baseline.into(),
@@ -576,6 +592,10 @@ pub extern "C" fn neat_backprop_version() -> *const c_char {
 /// Revision of the deadline capability advertised by [`capabilities_json`] (#214).
 pub const NEAT_BACKPROP_DEADLINE_CAPABILITY_VERSION: u32 = 1;
 
+/// Revision of the cost capability advertised by [`capabilities_json`]
+/// (NEAT-AI #4241).
+pub const NEAT_BACKPROP_COST_CAPABILITY_VERSION: u32 = 1;
+
 /// File name the CLI writes the run's [`TrainAbiResponse`] to, inside the output
 /// directory, beside `best.json` (#214).
 pub const TRAIN_RESULT_FILE: &str = "result.json";
@@ -593,6 +613,15 @@ pub fn capabilities_json() -> String {
                 "cliFlag": "--deadline-epoch-ms",
                 "unit": "epochMilliseconds",
                 "resultFile": TRAIN_RESULT_FILE,
+            },
+            "cost": {
+                "version": NEAT_BACKPROP_COST_CAPABILITY_VERSION,
+                "requestField": "cost",
+                "cliFlag": "--cost",
+                "values": TrainCost::value_variants()
+                    .iter()
+                    .map(|c| c.as_str())
+                    .collect::<Vec<_>>(),
             }
         }
     })
@@ -974,6 +1003,15 @@ mod tests {
         assert_eq!(
             caps["capabilities"]["deadline"]["requestField"],
             serde_json::json!("deadlineEpochMs")
+        );
+        assert_eq!(
+            caps["capabilities"]["cost"],
+            serde_json::json!({
+                "version": NEAT_BACKPROP_COST_CAPABILITY_VERSION,
+                "requestField": "cost",
+                "cliFlag": "--cost",
+                "values": ["MSE", "MAE", "RMSE", "CostFX"],
+            })
         );
 
         let ptr = neat_backprop_capabilities();

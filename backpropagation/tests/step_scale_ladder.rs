@@ -14,6 +14,7 @@
 
 #![cfg(unix)]
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::ladder::{
     DEFAULT_STEP_SCALE_LADDER, DEFAULT_STEP_SCALE_LADDER_CSV, parse_step_scale_ladder,
@@ -222,6 +223,7 @@ fn train_within(
         step_scale_ladder: ladder,
         trust_region,
         trace_store: None,
+        cost: TrainCost::Mse,
     })
 }
 

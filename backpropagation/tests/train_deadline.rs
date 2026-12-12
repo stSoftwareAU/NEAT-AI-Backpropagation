@@ -9,6 +9,7 @@
 
 #![cfg(unix)]
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::deadline::{Deadline, TimeoutPhase};
 use neat_ai_backpropagation::mse::compute_mse;
@@ -145,6 +146,7 @@ fn request<'a>(
         max_backtracks: setup.max_backtracks,
         step_scale_ladder: setup.ladder.as_slice(),
         trace_store: setup.trace_store.as_deref(),
+        cost: TrainCost::Mse,
     }
 }
 

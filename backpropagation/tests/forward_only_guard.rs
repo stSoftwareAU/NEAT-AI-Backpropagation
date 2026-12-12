@@ -5,6 +5,7 @@
 //! accumulate path silently, producing a parity dump instead of failing loudly
 //! while `gradient-check`, `sweep`, and `train` all rejected the same file.
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::compare::run_compare;
 use neat_ai_backpropagation::creature_io::load_forward_only_creature;
@@ -150,6 +151,7 @@ fn train_rejects_a_recurrent_creature() {
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: None,
+        cost: TrainCost::Mse,
     })
     .expect_err("train must reject a recurrent creature");
 

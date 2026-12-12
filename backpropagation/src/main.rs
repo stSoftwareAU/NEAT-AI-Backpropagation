@@ -1,6 +1,7 @@
 //! Experimental standalone backpropagation CLI.
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig, LearningRateStrategy};
 use neat_ai_backpropagation::blocks::{BlockPlan, BlockStrategy};
 use neat_ai_backpropagation::blockwise::{BlocksRequest, run_blocks};
@@ -362,6 +363,12 @@ enum Commands {
         /// `result.json` with `timedOut` set. Omit for an unbounded run.
         #[arg(long)]
         deadline_epoch_ms: Option<u64>,
+        /// What measures the error that picks the best epoch (NEAT-AI #4241).
+        ///
+        /// `MAE`, `RMSE` and `CostFX` apply under plain acceptance only;
+        /// `CostFX` needs a creature with 5 outputs.
+        #[arg(long, value_enum, default_value = "MSE")]
+        cost: TrainCost,
     },
     /// Accumulate once, then apply the same learning at many step scales.
     Sweep {
@@ -571,6 +578,7 @@ fn run() -> Result<(), String> {
             output_dir,
             trace_store,
             deadline_epoch_ms,
+            cost,
         } => {
             let cfg = train_backprop_config(
                 &rate,
@@ -614,6 +622,7 @@ fn run() -> Result<(), String> {
                     accept_always,
                     max_backtracks,
                     step_scale_ladder: &ladder,
+                    cost,
                     trace_store: trace_store.as_deref(),
                 },
                 deadline.as_ref(),
@@ -636,6 +645,7 @@ fn run() -> Result<(), String> {
             }
             let response = build_train_response(
                 result,
+                cost,
                 epochs,
                 &output_dir,
                 trace_store.as_deref(),

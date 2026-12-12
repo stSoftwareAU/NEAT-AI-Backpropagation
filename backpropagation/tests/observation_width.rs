@@ -7,6 +7,7 @@
 //! `best.json`; a valid source must round-trip the width byte-identically
 //! into `best.json`.
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::compare::run_compare;
 use neat_ai_backpropagation::creature_io::{ObservationWidth, load_forward_only_creature};
@@ -101,6 +102,7 @@ fn train(creature_path: &Path, data: &Path, out: &Path) -> Result<TrainResult, S
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: None,
+        cost: TrainCost::Mse,
     })
 }
 

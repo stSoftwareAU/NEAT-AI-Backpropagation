@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `train` measures its error with the caller's cost (NEAT-AI #4241): the C ABI
+  request gains an optional `"cost"` and the CLI gains `--cost`, taking `MSE`
+  (the default), `MAE`, `RMSE` or `CostFX`. The cost decides the baseline, every
+  candidate and the best epoch; the gradient is unchanged. The response and the
+  journal's run header echo `cost`, and the capability probe gains a `cost`
+  block listing the names. RMSE is the scorer's square root of the mean MSE.
+  CostFX comes from `neat-core` and needs five outputs; other widths are
+  refused. A cost other than MSE under scorer-guided acceptance is refused, and
+  an unknown cost name is an invalid request.
 - `scripts/run-cohort-scoring-benchmark.sh` benchmarks `rust_scorer --cohort`
   against standalone and directory scoring on the candidates one `sweep` and one
   `blocks` run emit (issue #225). It gates on cohort scores matching standalone

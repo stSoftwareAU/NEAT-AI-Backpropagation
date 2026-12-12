@@ -14,6 +14,7 @@
 
 #![cfg(unix)]
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::train::{
     AcceptReason, AcceptanceMode, DEFAULT_MIN_SCORE_IMPROVEMENT, ScorerAcceptance,
@@ -165,6 +166,7 @@ fn train_with_backtracks(
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: None,
+        cost: TrainCost::Mse,
     })
 }
 
@@ -517,6 +519,7 @@ fn accept_always_is_refused_under_scorer_guided_acceptance() {
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: None,
+        cost: TrainCost::Mse,
     })
     .expect_err("must refuse");
 
@@ -589,6 +592,7 @@ fn a_failing_scorer_fails_the_run() {
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: None,
+        cost: TrainCost::Mse,
     })
     .expect_err("a dead scorer must not be reconciled as a rejection");
 

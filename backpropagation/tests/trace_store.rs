@@ -12,6 +12,7 @@
 //! * the payload round-trips as NEAT-AI `CreatureTrace` — UUID endpoints on
 //!   every gene and per-gene `trace` state.
 
+use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::trace::{NeuronTraceState, SynapseTraceState};
 use neat_ai_backpropagation::trust_region::TrustRegion;
 use neat_ai_backpropagation::{
@@ -85,6 +86,7 @@ fn train(
         step_scale_ladder: &[],
         trust_region: TrustRegion::default(),
         trace_store: trace_store.map(PathBuf::as_path),
+        cost: TrainCost::Mse,
     })
     .unwrap();
 }
