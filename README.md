@@ -1118,7 +1118,7 @@ subcommand prints the capability JSON to stdout.
 CLI prints the same JSON from `capabilities`:
 
 ```json
-{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"}}}
+{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"targetError":{"version":1,"requestField":"targetError","cliFlag":"--target-error"}}}
 ```
 
 The ABI version stays `1`, because the change is additive. A caller must not
@@ -1218,6 +1218,14 @@ that cost's error, and the response and the journal's run header echo `cost`.
 - An unknown name is rejected as an invalid request, never read as MSE.
 - Probe the `cost` capability before sending `cost`: an older library rejects
   the field.
+
+`targetError` (NEAT-AI #4241) stops the run early. After each epoch, once the
+best error so far, measured with `cost`, is at or below `targetError`, the run
+stops. At least one epoch always runs, and a partial or unmeasured best never
+stops it. Omitted or `null` runs every epoch. A negative or non-finite value is
+refused. The CLI takes the same value as `train --target-error`, and the
+journal's run header echoes it. Probe the `targetError` capability before
+sending it: an older library rejects the field.
 
 The response carries `bestCreatureJson` (the exact bytes written to
 `best.json`), `acceptedEpochs`, the `bestPath` / `journalPath` written, the

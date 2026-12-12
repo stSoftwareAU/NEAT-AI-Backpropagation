@@ -154,6 +154,10 @@ pub struct TrainJournalHeader {
     /// (NEAT-AI #4241). Absent in journals written before costs: MSE.
     #[serde(default)]
     pub cost: TrainCost,
+    /// The error at which the run stops early, when one was set (NEAT-AI
+    /// #4241). Absent = every epoch runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_error: Option<f64>,
 }
 
 /// One epoch line in the journal.
@@ -402,6 +406,10 @@ pub struct TrainRequest<'a> {
     /// (NEAT-AI #4241). [`TrainCost::Mse`] is the historical measure. Any other
     /// cost needs plain acceptance: the scorer judges with its own cost.
     pub cost: TrainCost,
+    /// Stop after the epoch whose best error, measured with [`Self::cost`],
+    /// is at or below this value (NEAT-AI `targetError`, #4241). At least one
+    /// epoch runs, as in the TypeScript loop. `None` runs every epoch.
+    pub target_error: Option<f64>,
     /// Optional NEAT-AI `traceStore` directory (issue #78).
     ///
     /// When set, every epoch writes a `CreatureTrace`: an epoch that lowered
@@ -585,6 +593,24 @@ pub fn run_train(req: TrainRequest<'_>) -> Result<TrainResult, String> {
     run_train_until(req, None)
 }
 
+/// Refuse a `targetError` that could never be compared with an error.
+fn validate_target_error(target_error: Option<f64>) -> Result<(), String> {
+    match target_error {
+        Some(t) if !t.is_finite() || t < 0.0 => Err(format!(
+            "targetError must be a finite number at or above 0, got {t}"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// True when a fully measured best error is at or below the target.
+fn reached_target_error(target_error: Option<f64>, best: &ErrorMeasure) -> bool {
+    match (target_error, best.full_mse()) {
+        (Some(target), Some(error)) => error <= target,
+        _ => false,
+    }
+}
+
 /// Run the experimental trainer under an optional cooperative deadline (#213).
 ///
 /// Units and expiry semantics are documented on [`crate::deadline`].
@@ -616,6 +642,7 @@ pub fn run_train_until(
     // Same reason as the acceptance gate: an unusable update budget is refused
     // before the corpus is read, not on the first epoch's apply (#109).
     req.trust_region.validate()?;
+    validate_target_error(req.target_error)?;
     // `train` also mines the raw text for tags, so it parses the text it read
     // rather than re-reading via `load_forward_only_creature`.
     let text = req.creature.read()?;
@@ -720,6 +747,7 @@ pub fn run_train_until(
         acceptance: req.acceptance,
         baseline_score: baseline_score.as_ref().map(|s| s.score),
         cost: req.cost,
+        target_error: req.target_error,
     };
     let mut journal = String::new();
     journal.push_str(&serde_json::to_string(&header).map_err(|e| e.to_string())?);
@@ -1147,6 +1175,10 @@ pub fn run_train_until(
         if !accepted && req.config.sparse_ratio >= 1.0 && req.config.disable_random_samples {
             break;
         }
+        // NEAT-AI `targetError` (#4241): stop once the best error meets it.
+        if reached_target_error(req.target_error, &best) {
+            break;
+        }
     }
 
     // Issue #94 — the output gate. Once per completed run, never per epoch:
@@ -1314,6 +1346,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1372,6 +1405,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
         })
         .unwrap();
 
@@ -1432,6 +1466,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1484,6 +1519,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1549,6 +1585,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1570,6 +1607,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1673,6 +1711,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap()
@@ -1766,6 +1805,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1821,6 +1861,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap();
@@ -1890,6 +1931,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            target_error: None,
             disable_random_samples: false,
         })
         .unwrap_err();

@@ -369,6 +369,11 @@ enum Commands {
         /// `CostFX` needs a creature with 5 outputs.
         #[arg(long, value_enum, default_value = "MSE")]
         cost: TrainCost,
+        /// Stop after the epoch whose best error, measured with `--cost`, is at
+        /// or below this value (NEAT-AI `targetError`, #4241). At least one
+        /// epoch runs. Omit to run every epoch.
+        #[arg(long)]
+        target_error: Option<f64>,
     },
     /// Accumulate once, then apply the same learning at many step scales.
     Sweep {
@@ -579,6 +584,7 @@ fn run() -> Result<(), String> {
             trace_store,
             deadline_epoch_ms,
             cost,
+            target_error,
         } => {
             let cfg = train_backprop_config(
                 &rate,
@@ -623,6 +629,7 @@ fn run() -> Result<(), String> {
                     max_backtracks,
                     step_scale_ladder: &ladder,
                     cost,
+                    target_error,
                     trace_store: trace_store.as_deref(),
                 },
                 deadline.as_ref(),
