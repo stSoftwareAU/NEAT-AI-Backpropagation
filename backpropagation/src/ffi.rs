@@ -292,6 +292,11 @@ pub struct TrainAbiRequest {
     /// refused. Absent or `null` is unweighted.
     #[serde(default)]
     pub output_weights: Option<Vec<f32>>,
+    /// Stop after the epoch whose best error, measured with `cost`, is at or
+    /// below this value (NEAT-AI `targetError`, #4241). Absent or `null` runs
+    /// every epoch. A negative or non-finite value is refused.
+    #[serde(default)]
+    pub target_error: Option<f64>,
 }
 
 impl Default for TrainAbiRequest {
@@ -325,6 +330,7 @@ impl Default for TrainAbiRequest {
             deadline_epoch_ms: None,
             cost: TrainCost::Mse,
             output_weights: None,
+            target_error: None,
         }
     }
 }
@@ -509,6 +515,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
             step_scale_ladder: &request.step_scale_ladder,
             cost: request.cost,
             output_weights: request.output_weights.as_deref(),
+            target_error: request.target_error,
             trace_store: request.trace_store.as_deref(),
         },
         deadline.as_ref(),
@@ -616,6 +623,10 @@ pub const NEAT_BACKPROP_COST_CAPABILITY_VERSION: u32 = 1;
 /// [`capabilities_json`].
 pub const NEAT_BACKPROP_OUTPUT_WEIGHTS_CAPABILITY_VERSION: u32 = 1;
 
+/// Revision of the `targetError` early-stop capability advertised by
+/// [`capabilities_json`] (NEAT-AI #4241).
+pub const NEAT_BACKPROP_TARGET_ERROR_CAPABILITY_VERSION: u32 = 1;
+
 /// File name the CLI writes the run's [`TrainAbiResponse`] to, inside the output
 /// directory, beside `best.json` (#214).
 pub const TRAIN_RESULT_FILE: &str = "result.json";
@@ -648,6 +659,11 @@ pub fn capabilities_json() -> String {
                 "requestField": "outputWeights",
                 "cliFlag": "--output-weights",
                 "costs": OUTPUT_WEIGHTS_COSTS.map(TrainCost::as_str),
+            },
+            "targetError": {
+                "version": NEAT_BACKPROP_TARGET_ERROR_CAPABILITY_VERSION,
+                "requestField": "targetError",
+                "cliFlag": "--target-error",
             }
         }
     })

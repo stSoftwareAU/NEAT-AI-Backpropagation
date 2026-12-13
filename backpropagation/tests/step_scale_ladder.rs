@@ -225,6 +225,7 @@ fn train_within(
         trace_store: None,
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
     })
 }
 

@@ -148,6 +148,7 @@ fn request<'a>(
         trace_store: setup.trace_store.as_deref(),
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
     }
 }
 

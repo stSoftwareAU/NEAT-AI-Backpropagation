@@ -94,6 +94,7 @@ fn train_baseline_mse(
         trace_store: None,
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
         disable_random_samples,
     })
     .unwrap()

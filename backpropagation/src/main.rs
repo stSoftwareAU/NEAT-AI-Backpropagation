@@ -377,6 +377,11 @@ enum Commands {
         /// `MSE` or `RMSE` and plain acceptance.
         #[arg(long, value_delimiter = ',', num_args = 1..)]
         output_weights: Option<Vec<f32>>,
+        /// Stop after the epoch whose best error, measured with `--cost`, is at
+        /// or below this value (NEAT-AI `targetError`, #4241). At least one
+        /// epoch runs. Omit to run every epoch.
+        #[arg(long)]
+        target_error: Option<f64>,
     },
     /// Accumulate once, then apply the same learning at many step scales.
     Sweep {
@@ -588,6 +593,7 @@ fn run() -> Result<(), String> {
             deadline_epoch_ms,
             cost,
             output_weights,
+            target_error,
         } => {
             let cfg = train_backprop_config(
                 &rate,
@@ -633,6 +639,7 @@ fn run() -> Result<(), String> {
                     step_scale_ladder: &ladder,
                     cost,
                     output_weights: output_weights.as_deref(),
+                    target_error,
                     trace_store: trace_store.as_deref(),
                 },
                 deadline.as_ref(),

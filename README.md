@@ -1118,7 +1118,7 @@ subcommand prints the capability JSON to stdout.
 CLI prints the same JSON from `capabilities`:
 
 ```json
-{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]}}}
+{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]},"targetError":{"version":1,"requestField":"targetError","cliFlag":"--target-error"}}}
 ```
 
 The ABI version stays `1`, because the change is additive. A caller must not
@@ -1239,6 +1239,14 @@ gradient descends the same weighted MSE.
   `cost`; an unweighted run carries no `outputWeights` key.
 - Probe the `outputWeights` capability before sending the field: an older
   library rejects it.
+
+`targetError` (NEAT-AI #4241) stops the run early. After each epoch, once the
+best error so far, measured with `cost`, is at or below `targetError`, the run
+stops. At least one epoch always runs, and a partial or unmeasured best never
+stops it. Omitted or `null` runs every epoch. A negative or non-finite value is
+refused. The CLI takes the same value as `train --target-error`, and the
+journal's run header echoes it. Probe the `targetError` capability before
+sending it: an older library rejects the field.
 
 The response carries `bestCreatureJson` (the exact bytes written to
 `best.json`), `acceptedEpochs`, the `bestPath` / `journalPath` written, the

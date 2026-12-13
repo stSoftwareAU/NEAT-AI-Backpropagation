@@ -168,6 +168,7 @@ fn train_with_backtracks(
         trace_store: None,
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
     })
 }
 
@@ -522,6 +523,7 @@ fn accept_always_is_refused_under_scorer_guided_acceptance() {
         trace_store: None,
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
     })
     .expect_err("must refuse");
 
@@ -596,6 +598,7 @@ fn a_failing_scorer_fails_the_run() {
         trace_store: None,
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
     })
     .expect_err("a dead scorer must not be reconciled as a rejection");
 

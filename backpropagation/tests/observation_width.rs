@@ -104,6 +104,7 @@ fn train(creature_path: &Path, data: &Path, out: &Path) -> Result<TrainResult, S
         trace_store: None,
         cost: TrainCost::Mse,
         output_weights: None,
+        target_error: None,
     })
 }
 
