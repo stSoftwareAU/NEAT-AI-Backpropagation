@@ -350,3 +350,54 @@ fn the_cli_refuses_weights_that_do_not_fit() {
         "unexpected stderr: {stderr}"
     );
 }
+
+/// `targetError` is judged by the run's own measure, so with weights it is
+/// the weighted MSE that must reach the target. A target that plain MSE
+/// already meets stops an unweighted run after its first epoch, but a heavy
+/// weight keeps the weighted error above it, so every epoch runs.
+#[test]
+fn target_error_is_judged_by_the_weighted_measure() {
+    let records: [[f32; 4]; 2] = [[0.1, 2.0, 0.3, -1.0], [0.5, -0.5, 0.2, 1.5]];
+    let refs: Vec<&[f32]> = records.iter().map(|r| &r[..]).collect();
+    let (dir, data) = corpus(&refs);
+    let unweighted = train(&measure_only(
+        TWO_PASS_THROUGH,
+        &data,
+        &dir.path().join("m"),
+        2,
+    ))
+    .unwrap()
+    .baseline_mse
+    .expect("a full measure");
+    let target = unweighted * 2.0;
+    let epochs = 3u64;
+
+    let run = |weights: Option<[f32; 2]>, name: &str| {
+        let mut req = measure_only(TWO_PASS_THROUGH, &data, &dir.path().join(name), 2);
+        req["epochs"] = json!(epochs);
+        req["learningRate"] = json!(1e-6);
+        req["acceptAlways"] = json!(true);
+        req["targetError"] = json!(target);
+        if let Some(weights) = weights {
+            req["outputWeights"] = json!(weights);
+        }
+        train(&req).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+
+    let plain = run(None, "plain");
+    assert_eq!(
+        plain.completed_epochs, 1,
+        "plain MSE {unweighted} meets {target}"
+    );
+
+    let weighted = run(Some([100.0, 100.0]), "weighted");
+    let best = weighted.best_mse.expect("a full measure");
+    assert!(
+        best > target,
+        "weighted best {best} must stay above {target}"
+    );
+    assert_eq!(
+        weighted.completed_epochs, epochs,
+        "the weighted error never meets the target"
+    );
+}
