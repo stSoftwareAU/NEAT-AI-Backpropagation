@@ -88,6 +88,7 @@ fn train(
         trust_region: TrustRegion::default(),
         trace_store: None,
         cost: TrainCost::Mse,
+        output_weights: None,
         target_error: None,
     })
 }

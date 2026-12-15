@@ -8,12 +8,13 @@
 //! creature/training-data bridge (issue #2).
 
 use crate::backprop::{BackpropConfig, LearningSignal};
+use crate::cost::{TrainCost, TrainMeasure};
 use crate::deadline::Deadline;
 use crate::sampling::{RecordCursor, RecordSelection};
 use neat_core::{
     CompiledNetwork, CreatureExport, NEURON_TYPE_CONSTANT, NEURON_TYPE_HIDDEN, NEURON_TYPE_INPUT,
     NEURON_TYPE_OUTPUT, NeuronInput, PropagateInput, PropagateOutcome, SquashType, StandardOutcome,
-    SynapseInput, SynapseType, TrainingDataConfig, TrainingRecord, apply_get_range, mse_record,
+    SynapseInput, SynapseType, TrainingDataConfig, TrainingRecord, apply_get_range,
     parse_squash_name, parse_synapse_type, propagate_topological_loop_with_roles,
 };
 use rand::Rng;
@@ -302,6 +303,40 @@ pub struct AccumulateReport {
     pub records: u64,
 }
 
+/// The `expected` values that make core's propagate loop seed weighted blame.
+///
+/// Core seeds output `i`'s blame as `expected_i − activation_i` and uses
+/// `expected` for nothing else, so handing it
+/// `activation_i + w_i · (target_i − activation_i)` seeds
+/// `w_i · (target_i − activation_i)`: the gradient of the weighted MSE
+/// ([`neat_core::weighted_mse_record`]), up to the constant factor every
+/// output shares. A weight of exactly `1.0`, and `None`, pass the target
+/// through untouched, so an unweighted output trains bit for bit as before.
+///
+/// `activations` are the output activations core will see for this record,
+/// one per target; `weights`, when set, one per target.
+pub fn weighted_expected(
+    targets: &[f32],
+    activations: &[f32],
+    weights: Option<&[f32]>,
+) -> Vec<f32> {
+    let Some(weights) = weights else {
+        return targets.to_vec();
+    };
+    targets
+        .iter()
+        .zip(activations)
+        .zip(weights)
+        .map(|((&target, &activation), &weight)| {
+            if weight == 1.0 {
+                target
+            } else {
+                activation + weight * (target - activation)
+            }
+        })
+        .collect()
+}
+
 /// Outcome of [`accumulate_creature_learning_until`].
 #[derive(Debug, Clone)]
 pub enum Accumulation {
@@ -381,6 +416,7 @@ pub fn accumulate_creature_learning_selected(
         selection,
         rng,
         None,
+        None,
     )? {
         Accumulation::Complete(report) => Ok(report),
         Accumulation::Partial(_) | Accumulation::Expired => {
@@ -399,9 +435,17 @@ pub fn accumulate_creature_learning_selected(
 /// expiry, so it is [`Accumulation::Complete`]. With `deadline` `None` no clock
 /// is read.
 ///
+/// `output_weights`, when set, weights each output's blame (see
+/// [`weighted_expected`]) and the per-record MSE diagnostic
+/// ([`neat_core::weighted_mse_record`]), so the gradient descends the same
+/// weighted MSE the run is judged by. `None`, or every weight `1.0`, is the
+/// unweighted pass, bit for bit. The weights must already have been checked
+/// against the creature ([`TrainMeasure::check`]).
+///
 /// # Errors
 /// `"no training records read"` when the selection yields no record and the
 /// deadline did not interrupt the pass.
+#[allow(clippy::too_many_arguments)]
 pub fn accumulate_creature_learning_until(
     creature: &CreatureExport,
     network: &mut CompiledNetwork,
@@ -410,7 +454,12 @@ pub fn accumulate_creature_learning_until(
     selection: RecordSelection<'_>,
     rng: &mut impl Rng,
     deadline: Option<&Deadline<'_>>,
+    output_weights: Option<&[f32]>,
 ) -> Result<Accumulation, String> {
+    // The cost is irrelevant here: only the per-record squared error and the
+    // blame are weighted.
+    let measure = TrainMeasure::new(TrainCost::Mse, output_weights);
+    let weights = measure.effective_weights();
     let layout = PropagateLayout::from_creature(creature)?;
     let sparse = select_sparse(creature, &layout, config, rng);
     let mut learning = LearningSignal::new(creature.neurons.len(), creature.synapses.len());
@@ -435,10 +484,10 @@ pub fn accumulate_creature_learning_until(
         let traced = network.activate_and_trace(&record.inputs, creature.output);
         // `traced` leads with `creature.output` activations, then activations,
         // hint values and aggregate trace data — only the leading slice is the
-        // prediction. `mse_record` divides by that slice's length, so a
+        // prediction. `record_mse` divides by that slice's length, so a
         // zero-output creature contributes core's documented `0.0` rather than
         // needing the old `max(1)` guard.
-        mse_sum += mse_record(&record.outputs, &traced[..creature.output]);
+        mse_sum += measure.record_mse(&record.outputs, &traced[..creature.output]);
         count += 1;
 
         let mut neurons: Vec<NeuronInput> = Vec::with_capacity(layout.neuron_count);
@@ -487,7 +536,14 @@ pub fn accumulate_creature_learning_until(
             })
             .collect();
 
-        let expected = record.outputs.to_vec();
+        // Core seeds each output's blame from exactly the activation it is
+        // handed here: the last `output_count` neurons.
+        let output_activations: Vec<f32> = neurons
+            [neurons.len().saturating_sub(layout.output_count)..]
+            .iter()
+            .map(|n| n.adjusted_activation)
+            .collect();
+        let expected = weighted_expected(&record.outputs, &output_activations, weights);
         let input = PropagateInput {
             neurons: &neurons,
             synapses: &synapses,
@@ -1005,6 +1061,7 @@ mod tests {
             RecordSelection::Prefix(None),
             &mut rng,
             Some(&deadline),
+            None,
         )
         .unwrap();
         assert!(matches!(outcome, Accumulation::Expired), "{outcome:?}");
@@ -1031,6 +1088,7 @@ mod tests {
             RecordSelection::Prefix(None),
             &mut rng,
             Some(&deadline),
+            None,
         )
         .unwrap();
         assert_eq!(reads.get(), 4, "one check per record until expiry");
@@ -1073,6 +1131,7 @@ mod tests {
             RecordSelection::Prefix(None),
             &mut rng,
             Some(&never),
+            None,
         )
         .unwrap();
         let Accumulation::Complete(report) = outcome else {
@@ -1119,6 +1178,7 @@ mod tests {
             RecordSelection::Prefix(None),
             &mut rng,
             Some(&deadline),
+            None,
         )
         .unwrap();
         assert_eq!(reads.get(), 6);
@@ -1126,5 +1186,115 @@ mod tests {
             panic!("expected Complete, got {outcome:?}");
         };
         assert_eq!(report.records, 6);
+    }
+
+    /// Weighted blame: core seeds `expected − activation`, so the helper's
+    /// `expected` must leave exactly `w · (target − activation)` behind.
+    #[test]
+    fn weighted_expected_seeds_weighted_blame() {
+        let targets = [2.0f32, -1.0, 0.25];
+        let activations = [0.5f32, 1.0, 0.25];
+        let weights = [4.0f32, 0.5, 3.0];
+        let expected = weighted_expected(&targets, &activations, Some(&weights));
+        for i in 0..3 {
+            let blame = expected[i] - activations[i];
+            let want = weights[i] * (targets[i] - activations[i]);
+            assert!(
+                (blame - want).abs() <= 1e-6,
+                "output {i}: blame {blame}, want {want}"
+            );
+        }
+    }
+
+    #[test]
+    fn unit_or_absent_weights_leave_expected_as_the_targets() {
+        let targets = [1.0e8f32, -3.7, 0.1];
+        let activations = [0.1f32, 2.2, -5.0];
+        assert_eq!(weighted_expected(&targets, &activations, None), targets);
+        assert_eq!(
+            weighted_expected(&targets, &activations, Some(&[1.0, 1.0, 1.0])),
+            targets,
+            "a unit weight must pass the target through bit for bit"
+        );
+        // Only the weighted output moves.
+        let expected = weighted_expected(&targets, &activations, Some(&[1.0, 2.0, 1.0]));
+        assert_eq!(expected[0], targets[0]);
+        assert_eq!(expected[2], targets[2]);
+        assert_ne!(expected[1], targets[1]);
+    }
+
+    /// Two IDENTITY outputs fed straight from two inputs.
+    const TWO_OUTPUTS: &str = r#"{
+      "semanticVersion": "4.0.0",
+      "forwardOnly": true,
+      "input": 2,
+      "output": 2,
+      "neurons": [
+        {"type":"output","uuid":"o0","bias":0.0,"squash":"IDENTITY"},
+        {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+      ],
+      "synapses": [
+        {"fromUUID":"input-0","toUUID":"o0","weight":1.0},
+        {"fromUUID":"input-1","toUUID":"o1","weight":1.0}
+      ]
+    }"#;
+
+    fn accumulate_two_outputs(weights: Option<&[f32]>) -> AccumulateReport {
+        let dir = tempdir().unwrap();
+        let mut file = std::fs::File::create(dir.path().join("0.bin")).unwrap();
+        // inputs (1, 2), targets (3, 1): errors 2 and −1.
+        for value in [1.0f32, 2.0, 3.0, 1.0] {
+            file.write_all(&value.to_le_bytes()).unwrap();
+        }
+        drop(file);
+        let creature = parse_creature_json(TWO_OUTPUTS).unwrap();
+        let mut network = compile_creature(&creature).unwrap();
+        let mut rng = StdRng::seed_from_u64(7);
+        let outcome = accumulate_creature_learning_until(
+            &creature,
+            &mut network,
+            dir.path(),
+            &BackpropConfig::default(),
+            RecordSelection::Prefix(None),
+            &mut rng,
+            None,
+            weights,
+        )
+        .unwrap();
+        let Accumulation::Complete(report) = outcome else {
+            panic!("expected Complete, got {outcome:?}");
+        };
+        report
+    }
+
+    #[test]
+    fn unit_weights_accumulate_exactly_as_no_weights() {
+        let plain = accumulate_two_outputs(None);
+        let unit = accumulate_two_outputs(Some(&[1.0, 1.0]));
+        assert_eq!(plain.mse.to_bits(), unit.mse.to_bits());
+        assert_eq!(
+            format!("{:?}", plain.learning),
+            format!("{:?}", unit.learning)
+        );
+    }
+
+    #[test]
+    fn weights_scale_the_blame_and_the_reported_error() {
+        let plain = accumulate_two_outputs(None);
+        let weighted = accumulate_two_outputs(Some(&[3.0, 1.0]));
+        // (2² + 1²) / 2 unweighted; (3·2² + 1²) / 2 weighted.
+        assert_eq!(plain.mse, 2.5);
+        assert_eq!(weighted.mse, 6.5);
+        // Output 0's bias blame triples; output 1's is untouched.
+        let o0_plain = plain.learning.biases[0].total_adjusted_bias;
+        let o0_weighted = weighted.learning.biases[0].total_adjusted_bias;
+        assert!(
+            (o0_weighted - 3.0 * o0_plain).abs() < 1e-6 * o0_plain.abs().max(1.0),
+            "o0 bias blame {o0_weighted} is not 3 × {o0_plain}"
+        );
+        assert_eq!(
+            format!("{:?}", plain.learning.biases[1]),
+            format!("{:?}", weighted.learning.biases[1])
+        );
     }
 }

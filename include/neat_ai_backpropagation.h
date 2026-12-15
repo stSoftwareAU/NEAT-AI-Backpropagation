@@ -80,11 +80,14 @@ const char *neat_backprop_version(void);
  *     "requestField":"cost","cliFlag":"--cost",
  *     "values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,
  *     "requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms",
- *     "unit":"epochMilliseconds","resultFile":"result.json"}}}
+ *     "unit":"epochMilliseconds","resultFile":"result.json"},
+ *     "outputWeights":{"version":1,"requestField":"outputWeights",
+ *     "cliFlag":"--output-weights","costs":["MSE","RMSE"]}}}
  *
  * A library built before issue #214 does not export this symbol. Probe for it
- * before sending `deadlineEpochMs`, and for the `cost` capability before
- * sending `cost` (NEAT-AI #4241).
+ * before sending `deadlineEpochMs`, for the `cost` capability before sending
+ * `cost` (NEAT-AI #4241), and for the `outputWeights` capability before
+ * sending `outputWeights`.
  */
 const char *neat_backprop_capabilities(void);
 
@@ -132,7 +135,12 @@ const char *neat_backprop_capabilities(void);
  *     // Absolute wall-clock deadline (#214): whole milliseconds since the Unix
  *     // epoch, a non-negative integer. Expired once the clock reads this value
  *     // or later, so 0 or 1 is already expired. null or omitted is unbounded.
- *     "deadlineEpochMs": null
+ *     "deadlineEpochMs": null,
+ *     "cost": "MSE",         // MSE | MAE | RMSE | CostFX (NEAT-AI #4241)
+ *     // One positive, finite weight per creature output: each output's squared
+ *     // error is multiplied by its weight, when judging and when training.
+ *     // Needs cost MSE or RMSE and acceptance "mse". null is unweighted.
+ *     "outputWeights": null
  *   }
  *
  * Omitted fields take the CLI `train` defaults shown above. An unknown field is
@@ -153,6 +161,8 @@ const char *neat_backprop_capabilities(void);
  *     "abiVersion": 1,
  *     "version": "0.1.17",
  *     "bestCreatureJson": "<UUID-only creature JSON>",
+ *     "cost": "MSE",                 // the cost every error figure is measured with
+ *     "outputWeights": [4.0, 1.0],   // present only when the request weighted outputs
  *     "baselineMse": 0.0,            // number only when baselineMeasure is full
  *     "bestMse": 0.0,                // number only when bestMeasure is full
  *     "baselineMeasure": { "kind": "full", "mse": 0.0, "records": 0 },

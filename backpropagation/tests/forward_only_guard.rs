@@ -78,6 +78,7 @@ fn train_rejects_a_recurrent_creature() {
         trust_region: TrustRegion::default(),
         trace_store: None,
         cost: TrainCost::Mse,
+        output_weights: None,
         target_error: None,
     })
     .expect_err("train must reject a recurrent creature");

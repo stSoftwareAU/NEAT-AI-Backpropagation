@@ -11,7 +11,7 @@ use crate::backprop::{
     ApplyDeltaCounts, ApplyOptions, BackpropConfig, calculate_learning_rate, count_apply_deltas,
     effective_step_scale,
 };
-use crate::cost::TrainCost;
+use crate::cost::{TrainCost, TrainMeasure};
 use crate::creature_io::{ObservationWidth, parse_forward_only_creature};
 use crate::deadline::{Deadline, TimeoutPhase};
 use crate::ladder::{
@@ -154,6 +154,10 @@ pub struct TrainJournalHeader {
     /// (NEAT-AI #4241). Absent in journals written before costs: MSE.
     #[serde(default)]
     pub cost: TrainCost,
+    /// The per-output weights `cost` was weighted with, one per output.
+    /// Absent when the run was unweighted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_weights: Option<Vec<f32>>,
     /// The error at which the run stops early, when one was set (NEAT-AI
     /// #4241). Absent = every epoch runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,6 +410,12 @@ pub struct TrainRequest<'a> {
     /// (NEAT-AI #4241). [`TrainCost::Mse`] is the historical measure. Any other
     /// cost needs plain acceptance: the scorer judges with its own cost.
     pub cost: TrainCost,
+    /// Optional per-output weights for [`Self::cost`]: output `i`'s squared
+    /// error is multiplied by `output_weights[i]` before the mean over
+    /// outputs, in judging and in the gradient alike. Needs cost MSE or RMSE,
+    /// plain acceptance, and exactly one positive, finite weight per output;
+    /// anything else is refused before training starts. `None` is unweighted.
+    pub output_weights: Option<&'a [f32]>,
     /// Stop after the epoch whose best error, measured with [`Self::cost`],
     /// is at or below this value (NEAT-AI `targetError`, #4241). At least one
     /// epoch runs, as in the TypeScript loop. `None` runs every epoch.
@@ -446,6 +456,13 @@ fn resolve_scorer_acceptance<'a>(
              the scorer's own cost",
             req.cost
         ));
+    }
+    if req.output_weights.is_some() {
+        return Err(
+            "outputWeights only apply to plain acceptance — scorer-guided acceptance judges \
+             with the scorer's own cost"
+                .into(),
+        );
     }
     let Some(scorer) = req.scorer else {
         return Err(
@@ -540,7 +557,7 @@ fn mse_verdict(improved: bool, accept_always: bool) -> AcceptReason {
 /// records, so the verdict never compares a partial figure with a full one.
 #[allow(clippy::too_many_arguments)]
 fn partial_outcome(
-    cost: TrainCost,
+    measure: TrainMeasure<'_>,
     incumbent: &CreatureExport,
     applied: TrustRegionApply,
     measured_records: u64,
@@ -552,7 +569,7 @@ fn partial_outcome(
     let verify = measured_records.min(PARTIAL_VERIFY_RECORDS);
     let mut before_net = compile_creature(incumbent).map_err(|e| e.to_string())?;
     let (before_mse, _) = compute_mse_first(
-        cost,
+        measure,
         incumbent,
         &mut before_net,
         training_data,
@@ -561,7 +578,7 @@ fn partial_outcome(
     )?;
     let mut after_net = compile_creature(&applied.candidate).map_err(|e| e.to_string())?;
     let (after_mse, records) = compute_mse_first(
-        cost,
+        measure,
         &applied.candidate,
         &mut after_net,
         training_data,
@@ -651,6 +668,11 @@ pub fn run_train_until(
     // writes — candidate, scorer copy, `best.json` — is checked against it.
     let mut incumbent = parse_forward_only_creature(&text)?;
     let width = ObservationWidth::of(&incumbent)?;
+    // One measure judges the baseline, every candidate, a partial epoch and
+    // the best; weights that do not fit the creature are refused here, before
+    // the corpus is read.
+    let measure = TrainMeasure::new(req.cost, req.output_weights);
+    measure.check(incumbent.output)?;
     // Issue #94: pinned here, checked once at the end of the run — training
     // moves biases and weights, never genes.
     let topology = TrainedTopology::of(&incumbent);
@@ -688,7 +710,7 @@ pub fn run_train_until(
         ErrorMeasure::Unmeasured
     } else {
         let measured = compute_mse_until(
-            req.cost,
+            measure,
             &incumbent,
             &mut network,
             req.training_data,
@@ -747,6 +769,7 @@ pub fn run_train_until(
         acceptance: req.acceptance,
         baseline_score: baseline_score.as_ref().map(|s| s.score),
         cost: req.cost,
+        output_weights: req.output_weights.map(<[f32]>::to_vec),
         target_error: req.target_error,
     };
     let mut journal = String::new();
@@ -785,6 +808,7 @@ pub fn run_train_until(
             selection,
             &mut rng,
             deadline,
+            measure.output_weights,
         )? {
             Accumulation::Complete(report) => (report, false),
             Accumulation::Partial(report) => (report, true),
@@ -861,7 +885,7 @@ pub fn run_train_until(
                 req.trust_region,
             )?;
             Some(partial_outcome(
-                req.cost,
+                measure,
                 &incumbent,
                 applied,
                 report.records,
@@ -911,7 +935,7 @@ pub fn run_train_until(
                 let mut cand_net =
                     compile_creature(&applied.candidate).map_err(|e| e.to_string())?;
                 let measured = compute_mse_until(
-                    req.cost,
+                    measure,
                     &applied.candidate,
                     &mut cand_net,
                     req.training_data,
@@ -928,7 +952,7 @@ pub fn run_train_until(
                             break None;
                         }
                         break Some(partial_outcome(
-                            req.cost,
+                            measure,
                             &incumbent,
                             applied,
                             records,
@@ -948,7 +972,7 @@ pub fn run_train_until(
                             break None;
                         }
                         break Some(partial_outcome(
-                            req.cost,
+                            measure,
                             &incumbent,
                             applied,
                             report.records,
@@ -1346,6 +1370,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1405,6 +1430,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
         })
         .unwrap();
@@ -1466,6 +1492,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1519,6 +1546,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1585,6 +1613,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1607,6 +1636,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1711,6 +1741,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1805,6 +1836,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1861,6 +1893,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })
@@ -1931,6 +1964,7 @@ mod tests {
             trust_region: TrustRegion::default(),
             trace_store: None,
             cost: TrainCost::Mse,
+            output_weights: None,
             target_error: None,
             disable_random_samples: false,
         })

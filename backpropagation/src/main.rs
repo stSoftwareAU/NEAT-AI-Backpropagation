@@ -1,7 +1,6 @@
 //! Experimental standalone backpropagation CLI.
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig, LearningRateStrategy};
 use neat_ai_backpropagation::deadline::Deadline;
 use neat_ai_backpropagation::ffi::{TRAIN_RESULT_FILE, build_train_response, capabilities_json};
@@ -11,6 +10,7 @@ use neat_ai_backpropagation::train::{
     default_output_dir, resolve_acceptance, run_train_until,
 };
 use neat_ai_backpropagation::trust_region::TrustRegion;
+use neat_ai_backpropagation::{TrainCost, TrainMeasure};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -275,6 +275,14 @@ enum Commands {
         /// `CostFX` needs a creature with 5 outputs.
         #[arg(long, value_enum, default_value = "MSE")]
         cost: TrainCost,
+        /// Per-output weights for `--cost`, comma-separated, one positive
+        /// weight per creature output (e.g. `4,2,1,0.5,0.25`).
+        ///
+        /// Each output's squared error is multiplied by its weight before the
+        /// mean over outputs, when judging and when training. Needs `--cost`
+        /// `MSE` or `RMSE` and plain acceptance.
+        #[arg(long, value_delimiter = ',', num_args = 1..)]
+        output_weights: Option<Vec<f32>>,
         /// Stop after the epoch whose best error, measured with `--cost`, is at
         /// or below this value (NEAT-AI `targetError`, #4241). At least one
         /// epoch runs. Omit to run every epoch.
@@ -329,6 +337,7 @@ fn run() -> Result<(), String> {
             trace_store,
             deadline_epoch_ms,
             cost,
+            output_weights,
             target_error,
         } => {
             let cfg = train_backprop_config(
@@ -374,6 +383,7 @@ fn run() -> Result<(), String> {
                     max_backtracks,
                     step_scale_ladder: &ladder,
                     cost,
+                    output_weights: output_weights.as_deref(),
                     target_error,
                     trace_store: trace_store.as_deref(),
                 },
@@ -397,7 +407,7 @@ fn run() -> Result<(), String> {
             }
             let response = build_train_response(
                 result,
-                cost,
+                TrainMeasure::new(cost, output_weights.as_deref()),
                 epochs,
                 &output_dir,
                 trace_store.as_deref(),
@@ -450,6 +460,20 @@ mod tests {
             "train default step scale {step_scale} exceeds the 1% ceiling"
         );
         assert!((step_scale - DEFAULT_STEP_SCALE).abs() < 1e-12);
+    }
+
+    #[test]
+    fn train_output_weights_parse_comma_separated_and_default_to_none() {
+        let Commands::Train { output_weights, .. } = parse_train(&[]) else {
+            panic!("expected train");
+        };
+        assert_eq!(output_weights, None);
+        let Commands::Train { output_weights, .. } =
+            parse_train(&["--output-weights", "4,2,1,0.5,0.25"])
+        else {
+            panic!("expected train");
+        };
+        assert_eq!(output_weights, Some(vec![4.0, 2.0, 1.0, 0.5, 0.25]));
     }
 
     #[test]

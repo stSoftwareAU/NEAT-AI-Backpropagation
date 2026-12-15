@@ -28,7 +28,7 @@ pub use backprop::{
     LearningRateStrategy, LearningSignal, WeightSignal, apply_learnings, apply_learnings_with,
     calculate_learning_rate, count_apply_deltas, nearly_equal,
 };
-pub use cost::TrainCost;
+pub use cost::{OUTPUT_WEIGHTS_COSTS, TrainCost, TrainMeasure};
 pub use creature_io::{
     FORWARD_ONLY_REQUIRED, ObservationWidth, check_observation_width, load_forward_only_creature,
     parse_forward_only_creature,
@@ -52,7 +52,7 @@ pub use mse::{
 pub use propagate_layout::{
     AccumulateReport, Accumulation, NeuronTraceStats, PropagateLayout,
     accumulate_creature_learning, accumulate_creature_learning_report,
-    accumulate_creature_learning_selected, accumulate_creature_learning_until,
+    accumulate_creature_learning_selected, accumulate_creature_learning_until, weighted_expected,
 };
 pub use sampling::{
     FileSample, RecordCursor, RecordSample, RecordSelection, plan_record_sample,
