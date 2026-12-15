@@ -351,6 +351,10 @@ impl Default for ApplyOptions {
 ///
 /// Skips neurons/synapses with zero accumulation count and changes smaller than
 /// `plank_constant`. Does not mutate `creature`.
+///
+/// A `frozen: true` neuron keeps its bias and a `frozen: true` synapse keeps its
+/// weight, bit for bit (issue #238, NEAT-AI-core#964). This trainer has no
+/// explicit refit, so gradient learning never moves a frozen value.
 pub fn apply_learnings(
     creature: &CreatureExport,
     signal: &LearningSignal,
@@ -399,6 +403,9 @@ pub fn apply_learnings_with(
         if options.hidden_only && neuron.neuron_type == "output" {
             continue;
         }
+        if neuron.is_frozen() {
+            continue;
+        }
         let Some(bias_sig) = signal.biases.get(i) else {
             continue;
         };
@@ -417,6 +424,9 @@ pub fn apply_learnings_with(
             continue;
         }
         if options.hidden_only && targets_output {
+            continue;
+        }
+        if syn.is_frozen() {
             continue;
         }
         let Some(w_sig) = signal.weights.get(i) else {
@@ -755,6 +765,57 @@ mod tests {
         let applied = apply_learnings(&creature, &signal, &cfg, 0.01);
         assert!((creature.neurons[0].bias - 0.0).abs() < 1e-15);
         assert!((applied.neurons[0].bias - creature.neurons[0].bias).abs() > cfg.plank_constant);
+    }
+
+    /// Issue #238: gradient learning leaves a frozen bias and a frozen weight
+    /// bit-identical, while the unfrozen control genes beside them move.
+    #[test]
+    fn apply_learnings_leaves_frozen_biases_and_weights_in_place() {
+        use neat_core::{creature_to_json, parse_creature_json};
+        let creature = parse_creature_json(
+            r#"{
+              "input":1,"output":1,"forwardOnly":true,
+              "neurons":[
+                {"type":"hidden","uuid":"h1","bias":0.125,"squash":"IDENTITY","frozen":true},
+                {"type":"hidden","uuid":"h2","bias":0.125,"squash":"IDENTITY"},
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h1","weight":0.75,"frozen":true},
+                {"fromUUID":"input-0","toUUID":"h2","weight":0.75},
+                {"fromUUID":"h1","toUUID":"o1","weight":1.0},
+                {"fromUUID":"h2","toUUID":"o1","weight":1.0}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let mut signal = LearningSignal::new(3, 4);
+        signal.biases.fill(BiasSignal {
+            count: 10.0,
+            total_adjusted_bias: 5.0,
+            no_change: false,
+        });
+        signal.weights.fill(WeightSignal {
+            count: 4.0,
+            total_positive_activation: 2.0,
+            count_positive: 4.0,
+            total_positive_adjusted_value: 1.0,
+            ..WeightSignal::default()
+        });
+        let cfg = BackpropConfig::default();
+        let applied = apply_learnings(&creature, &signal, &cfg, 0.01);
+
+        assert_eq!(applied.neurons[0].bias.to_bits(), 0.125_f64.to_bits());
+        assert_eq!(applied.synapses[0].weight.to_bits(), 0.75_f64.to_bits());
+        // Unfrozen controls with the same signal do move.
+        assert!((applied.neurons[1].bias - 0.125).abs() >= cfg.plank_constant);
+        assert!((applied.synapses[1].weight - 0.75).abs() >= cfg.plank_constant);
+        // The mark survives the apply and the write.
+        let json = creature_to_json(&applied).unwrap();
+        let back = parse_creature_json(&json).unwrap();
+        assert!(back.neurons[0].is_frozen());
+        assert!(back.synapses[0].is_frozen());
+        assert!(!back.neurons[1].is_frozen());
     }
 
     #[test]

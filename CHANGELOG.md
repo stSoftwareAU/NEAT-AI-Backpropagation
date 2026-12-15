@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Frozen neurons and synapses stay as they are (issue #238, NEAT-AI-core#964).
+  Gradient learning skips the bias of a `frozen: true` neuron and the weight of
+  a `frozen: true` synapse, so both come back bit-identical, and the marks
+  round-trip through `best.json` and the C ABI response. The output gate now
+  also refuses a trained creature that broke a frozen mark: neat-core's
+  `check_frozen_topology` (no frozen neuron removed, retyped or re-squashed, no
+  synapse added to or removed from one, frozen weights unchanged, marks kept)
+  plus an unchanged frozen bias. This trainer has no explicit refit, so a
+  frozen value never moves here.
 - `train` takes per-output weights: the C ABI request gains an optional
   `"outputWeights"` and the CLI gains `--output-weights w1,w2,…`, one positive,
   finite weight per creature output. Each output's squared error is multiplied

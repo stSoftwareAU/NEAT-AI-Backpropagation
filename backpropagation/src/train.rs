@@ -676,6 +676,9 @@ pub fn run_train_until(
     // Issue #94: pinned here, checked once at the end of the run — training
     // moves biases and weights, never genes.
     let topology = TrainedTopology::of(&incumbent);
+    // Issue #238: a creature with frozen structure is checked at the same gate
+    // against the source it started from. Cloned only when something is frozen.
+    let frozen_source = neat_core::has_frozen(&incumbent).then(|| incumbent.clone());
     let mut meta = CreatureMeta::from_creature_json(&text);
     fs::create_dir_all(req.output_dir).map_err(|e| e.to_string())?;
     let initial_lr = calculate_learning_rate(req.config, 0, None);
@@ -1211,14 +1214,15 @@ pub fn run_train_until(
     // scorer copy, `best.json`, `TrainResult`) is on the far side of it, so a
     // run that diverged into a `NaN` bias fails here rather than shipping a
     // broken creature.
-    topology.assert_valid(
-        &incumbent,
-        &format!(
-            "train run in {} after {} epochs ({accepted_epochs} accepted)",
-            req.output_dir.display(),
-            req.epochs
-        ),
-    )?;
+    let produced_by = format!(
+        "train run in {} after {} epochs ({accepted_epochs} accepted)",
+        req.output_dir.display(),
+        req.epochs
+    );
+    topology.assert_valid(&incumbent, &produced_by)?;
+    if let Some(source) = &frozen_source {
+        crate::validate::assert_frozen_kept(source, &incumbent, &produced_by)?;
+    }
 
     // Score before writing best.json so GRQ can read `score` / `backpropagation`
     // tags without a second rescore pass (GRQ #3991). Untagged best.json when
@@ -1500,6 +1504,72 @@ mod tests {
         assert!(result.baseline.full_mse().unwrap() > 0.0);
         assert!(out.join("best.json").is_file());
         assert!(out.join("journal.jsonl").is_file());
+    }
+
+    /// Issue #238: a run that accepts an epoch hands back the frozen bias and
+    /// weight bit-identical, with their marks, while unfrozen genes learn.
+    #[test]
+    fn a_trained_creature_keeps_its_frozen_values_and_marks() {
+        let dir = tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        let mut f = fs::File::create(data.join("0.bin")).unwrap();
+        f.write_all(&1.0f32.to_le_bytes()).unwrap();
+        f.write_all(&2.0f32.to_le_bytes()).unwrap();
+        let creature_path = dir.path().join("creature.json");
+        fs::write(
+            &creature_path,
+            r#"{
+              "semanticVersion":"4.0.0","forwardOnly":true,"input":1,"output":1,
+              "neurons":[
+                {"type":"hidden","uuid":"h1","bias":0.125,"squash":"IDENTITY","frozen":true},
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}
+              ],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h1","weight":0.75,"frozen":true},
+                {"fromUUID":"h1","toUUID":"o1","weight":1.0}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let out = dir.path().join("out");
+        let cfg = BackpropConfig::default();
+        let result = run_train(TrainRequest {
+            creature: TrainCreature::Path(&creature_path),
+            training_data: &data,
+            config: &cfg,
+            epochs: 1,
+            max_records: Some(1),
+            seed: 1,
+            output_dir: &out,
+            scorer: None,
+            apply: ApplyOptions::default(),
+            acceptance: AcceptanceMode::Mse,
+            accept_always: true,
+            max_backtracks: 0,
+            step_scale_ladder: &[],
+            trust_region: TrustRegion::default(),
+            trace_store: None,
+            cost: TrainCost::Mse,
+            output_weights: None,
+            target_error: None,
+            disable_random_samples: false,
+        })
+        .unwrap();
+        assert!(result.baseline.full_mse().unwrap() > 0.0);
+        let best =
+            neat_core::parse_creature_json(&fs::read_to_string(out.join("best.json")).unwrap())
+                .unwrap();
+        let h1 = best.neurons.iter().find(|n| n.uuid == "h1").unwrap();
+        assert!(h1.is_frozen());
+        assert_eq!(h1.bias.to_bits(), 0.125_f64.to_bits());
+        let frozen_edge = best.synapses.iter().find(|s| s.to_uuid == "h1").unwrap();
+        assert!(frozen_edge.is_frozen());
+        assert_eq!(frozen_edge.weight.to_bits(), 0.75_f64.to_bits());
+        // The unfrozen control learned, so the run did apply an update.
+        let o1 = best.neurons.iter().find(|n| n.uuid == "o1").unwrap();
+        let out_edge = best.synapses.iter().find(|s| s.to_uuid == "o1").unwrap();
+        assert!(o1.bias != 0.0 || out_edge.weight != 1.0, "nothing learned");
     }
 
     #[test]
