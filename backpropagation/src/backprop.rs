@@ -113,7 +113,28 @@ impl Default for BackpropConfig {
     }
 }
 
+/// Epochs in one warm-restart period. NEAT-AI's `warmRestartPeriod` option was
+/// removed (NEAT-AI #4259), so the period is fixed at the old default.
+pub const WARM_RESTART_PERIOD: u64 = 10;
+
+/// Adaptive: an error ratio below this counts as a real improvement.
+pub const ERROR_IMPROVEMENT_THRESHOLD: f64 = 0.95;
+/// Adaptive: an error ratio below this (and not an improvement) is a plateau.
+pub const ERROR_STAGNATION_THRESHOLD: f64 = 1.0;
+/// Adaptive: boost while the error is improving.
+pub const IMPROVEMENT_BOOST_FACTOR: f64 = 1.1;
+/// Adaptive: larger boost on a plateau, to escape it.
+pub const STAGNATION_BOOST_FACTOR: f64 = 1.3;
+/// Adaptive: the most a worsening error can cut the rate.
+pub const MIN_ERROR_ADJUSTMENT: f64 = 0.5;
+
 /// Compute the learning rate for an iteration using the configured strategy.
+///
+/// `error_feedback` is `(previous_error, current_error)`; only the adaptive
+/// strategy reads it. The schedule matches the deleted TypeScript
+/// `calculateLearningRate` (NEAT-AI #4241), without its adaptive magnitude
+/// scaling, which NEAT-AI no longer offers, and with the adaptive rate capped
+/// at 1 as before.
 pub fn calculate_learning_rate(
     config: &BackpropConfig,
     iteration: u64,
@@ -122,29 +143,47 @@ pub fn calculate_learning_rate(
     match config.learning_rate_strategy {
         LearningRateStrategy::Fixed => config.learning_rate,
         LearningRateStrategy::Decay => {
-            config.initial_learning_rate * config.learning_rate_decay.powi(iteration as i32)
+            config.initial_learning_rate * config.learning_rate_decay.powf(iteration as f64)
         }
         LearningRateStrategy::WarmRestart => {
-            let cycle = 10u64;
-            let pos = iteration % cycle;
-            config.initial_learning_rate * config.learning_rate_decay.powi(pos as i32)
+            // Cosine annealing with warm restarts (SGDR, Loshchilov & Hutter
+            // 2017): slow at first, fastest mid-period, slow near the
+            // minimum, then back to the initial rate.
+            let period = WARM_RESTART_PERIOD as f64;
+            let position = (iteration % WARM_RESTART_PERIOD) as f64;
+            let lr_max = config.initial_learning_rate;
+            let lr_min = lr_max * config.learning_rate_decay.powf(period);
+            lr_min
+                + 0.5 * (lr_max - lr_min) * (1.0 + (std::f64::consts::PI * position / period).cos())
         }
         LearningRateStrategy::Adaptive => {
-            let mut lr = config.initial_learning_rate;
-            if let Some((prev, curr)) = error_feedback
-                && prev > 0.0
-            {
-                let ratio = curr / prev;
-                if ratio < 0.95 {
-                    lr *= 1.1;
-                } else if ratio >= 1.0 {
-                    lr *= 1.3;
-                } else {
-                    lr *= ratio.max(0.5);
-                }
-            }
-            lr.clamp(1e-8, 1.0)
+            // Decays more slowly than the decay strategy: sqrt(decay)^i.
+            let decayed = config.initial_learning_rate
+                * config.learning_rate_decay.sqrt().powf(iteration as f64);
+            // Kept from the Rust trainer: a boosted rate never passes 1, so
+            // one update never steps past its own target.
+            (decayed * adaptive_error_adjustment(error_feedback)).clamp(1e-8, 1.0)
         }
+    }
+}
+
+/// The adaptive strategy's response to the last change in error: boost on
+/// improvement, boost more on a plateau, cut (at most by half) when worse.
+/// Missing, non-finite or non-positive feedback leaves the rate unchanged.
+fn adaptive_error_adjustment(error_feedback: Option<(f64, f64)>) -> f64 {
+    let Some((previous, current)) = error_feedback else {
+        return 1.0;
+    };
+    if !previous.is_finite() || !current.is_finite() || previous <= 0.0 {
+        return 1.0;
+    }
+    let ratio = current / previous;
+    if ratio < ERROR_IMPROVEMENT_THRESHOLD {
+        IMPROVEMENT_BOOST_FACTOR
+    } else if ratio < ERROR_STAGNATION_THRESHOLD {
+        STAGNATION_BOOST_FACTOR
+    } else {
+        MIN_ERROR_ADJUSTMENT.max(ERROR_STAGNATION_THRESHOLD / ratio)
     }
 }
 
