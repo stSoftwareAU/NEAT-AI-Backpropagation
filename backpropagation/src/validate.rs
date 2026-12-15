@@ -12,7 +12,9 @@
 //! The check itself lives in `neat-core`, which is the single definition of a
 //! valid creature (NEAT-AI#3800). Nothing here re-implements a rule.
 
-use neat_core::{CreatureExport, ValidateOptions, ValidationStats, creature_validate};
+use neat_core::{
+    CreatureExport, ValidateOptions, ValidationStats, check_frozen_topology, creature_validate,
+};
 
 /// The topology a training run must hand back unchanged.
 ///
@@ -95,6 +97,43 @@ impl TrainedTopology {
             )
         })
     }
+}
+
+/// Output gate for frozen structure (issue #238, NEAT-AI-core#964).
+///
+/// Every `frozen: true` mark on `source` must come back intact on `trained`:
+/// neat-core's [`check_frozen_topology`] owns the topology, squash, type,
+/// mark and frozen-weight rules, and this adds the one value it leaves to the
+/// caller — a frozen neuron's bias, which backpropagation would otherwise
+/// move. This trainer has no explicit refit, so a frozen value that changed is
+/// a defect in the run.
+///
+/// # Errors
+///
+/// A loud string naming `produced_by` and the first violation. The caller
+/// must abandon the creature: it is never scored, written or returned.
+pub fn assert_frozen_kept(
+    source: &CreatureExport,
+    trained: &CreatureExport,
+    produced_by: &str,
+) -> Result<(), String> {
+    let refuse = |why: String| {
+        format!("refusing to return a trained creature: {produced_by} broke a frozen mark — {why}")
+    };
+    check_frozen_topology(source, trained).map_err(|e| refuse(e.to_string()))?;
+    for before in source.neurons.iter().filter(|n| n.is_frozen()) {
+        // `check_frozen_topology` has already proved the neuron is present.
+        let Some(after) = trained.neurons.iter().find(|n| n.uuid == before.uuid) else {
+            return Err(refuse(format!("frozen neuron {} is missing", before.uuid)));
+        };
+        if after.bias.to_bits() != before.bias.to_bits() {
+            return Err(refuse(format!(
+                "frozen neuron {} bias changed from {} to {}",
+                before.uuid, before.bias, after.bias
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -184,5 +223,61 @@ mod tests {
             .assert_valid(&pruned, "unit test")
             .expect_err("training must not change the topology");
         assert!(err.contains("Neurons length: 2 expected: 3"), "{err}");
+    }
+
+    /// `VALID` with the hidden neuron and its inbound synapse frozen.
+    fn frozen() -> CreatureExport {
+        let mut creature = valid();
+        creature.neurons[0].frozen = Some(true);
+        creature.synapses[0].frozen = Some(true);
+        creature
+    }
+
+    #[test]
+    fn unfrozen_values_may_move_beside_frozen_ones() {
+        let source = frozen();
+        let mut trained = source.clone();
+        trained.neurons[1].bias = 0.125;
+        trained.synapses[1].weight = 0.5;
+        assert_frozen_kept(&source, &trained, "unit test").expect("only unfrozen values moved");
+    }
+
+    #[test]
+    fn a_moved_frozen_bias_is_refused() {
+        let source = frozen();
+        let mut trained = source.clone();
+        trained.neurons[0].bias = 0.3125;
+        let err = assert_frozen_kept(&source, &trained, "epoch 3").expect_err("frozen bias moved");
+        assert!(err.contains("epoch 3"), "{err}");
+        assert!(err.contains("frozen neuron h1 bias changed"), "{err}");
+    }
+
+    #[test]
+    fn a_moved_frozen_weight_is_refused() {
+        let source = frozen();
+        let mut trained = source.clone();
+        trained.synapses[0].weight = 0.75;
+        let err =
+            assert_frozen_kept(&source, &trained, "unit test").expect_err("frozen weight moved");
+        assert!(err.contains("broke a frozen mark"), "{err}");
+    }
+
+    #[test]
+    fn a_dropped_mark_is_refused() {
+        let source = frozen();
+        let mut trained = source.clone();
+        trained.neurons[0].frozen = None;
+        assert!(assert_frozen_kept(&source, &trained, "unit test").is_err());
+        let mut trained = source.clone();
+        trained.synapses[0].frozen = None;
+        assert!(assert_frozen_kept(&source, &trained, "unit test").is_err());
+    }
+
+    #[test]
+    fn a_changed_frozen_squash_is_refused() {
+        let source = frozen();
+        let mut trained = source.clone();
+        trained.neurons[0].squash = Some("TANH".to_string());
+        assert!(assert_frozen_kept(&source, &trained, "unit test").is_err());
     }
 }
