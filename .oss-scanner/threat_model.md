@@ -8,9 +8,9 @@ This file is the short brief for the scanner.
 ## What this project does and where untrusted input enters
 
 NEAT-AI-Backpropagation is an experimental, offline Rust trainer for NEAT-AI
-creatures. It ships as a CLI (`neat_ai_backpropagation`: `compare`, `diff`,
-`train`, `sweep`, `blocks`, `gradient-check`) and as a `cdylib` whose C ABI
-(`src/ffi.rs`) lets NEAT-AI run `trainDir` in-process through Deno FFI. It
+creatures. It ships as a CLI (`neat_ai_backpropagation train`) and as a
+`cdylib` whose C ABI (`src/ffi.rs`) lets NEAT-AI run `trainDir` in-process
+through Deno FFI. It
 opens no network connections and holds no credentials. Treat as untrusted:
 
 - creature JSON (UUID-only export), which in production is pulled from a
@@ -19,8 +19,7 @@ opens no network connections and holds no credentials. Treat as untrusted:
   (`--training-data`, `--eval-dir`);
 - the JSON train request passed to `neat_backprop_train`, and the creature and
   corpus paths it names;
-- compare dumps read by `diff`, and the scorer's output when `--scorer` is
-  given.
+- the scorer's output when `--scorer` is given.
 
 The scorer path and output directories are chosen by the operator and are
 trusted. The FFI caller is trusted to honour the pointer contract documented
@@ -33,7 +32,7 @@ slice, owned output buffers, `neat_backprop_buffer_free`, panic capture across
 the ABI); creature loading and validation (`src/creature_io.rs`,
 `src/validate.rs`); record sampling and corpus reads (`src/sampling.rs`,
 `src/train.rs`); and the trace store, which writes per-epoch files. Lower
-priority: `src/compare.rs`, `diff` and the research scripts under `scripts/`.
+priority: the experiment scripts under `scripts/`.
 `docs/` and `.github/` are documentation and CI.
 
 ## How to exercise it
@@ -55,7 +54,7 @@ This is a research tool run by its own maintainers on their own hosts, but the
 - High: writing outside the requested output or trace directory (path
   traversal), or running a command other than the operator's scorer.
 - Medium: panics, unbounded memory or CPU, or hangs on malformed creature
-  JSON, `.bin` records, train requests or dumps.
+  JSON, `.bin` records or train requests.
 - Low: numerical disagreement with the TypeScript trainer, or issues that need
   the operator's own arguments to be hostile.
 

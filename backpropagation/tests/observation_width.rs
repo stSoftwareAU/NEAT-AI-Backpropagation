@@ -9,11 +9,8 @@
 
 use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
-use neat_ai_backpropagation::compare::run_compare;
 use neat_ai_backpropagation::creature_io::{ObservationWidth, load_forward_only_creature};
 use neat_ai_backpropagation::ffi::{NEAT_BACKPROP_ERR_TRAIN_FAILED, train_from_json};
-use neat_ai_backpropagation::gradient_check::{GradientCheckRequest, run_gradient_check};
-use neat_ai_backpropagation::sweep::{SweepRequest, run_sweep};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, TrainCreature, TrainRequest, TrainResult, run_train,
 };
@@ -219,55 +216,6 @@ fn ffi_train_rejects_a_widthless_creature() {
     assert_no_run_artifacts(&out);
     // The raw ABI maps this to the train-failed status.
     let _ = NEAT_BACKPROP_ERR_TRAIN_FAILED;
-}
-
-#[test]
-fn sibling_loaders_reject_a_widthless_creature() {
-    let (dir, creature_path, data) = fixture(OUTPUT_ZERO);
-    let cfg = BackpropConfig::default();
-
-    let compare_out = dir.path().join("compare.json");
-    let err = run_compare(&creature_path, &data, &cfg, Some(1), 1, &compare_out).unwrap_err();
-    assert_eq!(err, OUTPUT_ERR);
-    assert!(!compare_out.exists());
-
-    let err = run_gradient_check(GradientCheckRequest {
-        creature: &creature_path,
-        training_data: &data,
-        config: &cfg,
-        max_records: Some(1),
-        seed: 1,
-        sample_biases: 8,
-        sample_weights: 8,
-        fd_eps: 1e-4,
-        step_scale: 1.0,
-        outputs_only: false,
-        hidden_only: false,
-        facet_min_scored: 5,
-        rank_limit: 5,
-        output_dir: &dir.path().join("gc"),
-    })
-    .unwrap_err();
-    assert_eq!(err, OUTPUT_ERR);
-
-    let scales = [0.01];
-    let sweep_out = dir.path().join("sweep");
-    let err = run_sweep(SweepRequest {
-        creature: &creature_path,
-        training_data: &data,
-        eval_data: None,
-        config: &cfg,
-        max_records: Some(1),
-        seed: 1,
-        step_scales: &scales,
-        outputs_only: false,
-        hidden_only: false,
-        skip_mse: false,
-        output_dir: &sweep_out,
-    })
-    .unwrap_err();
-    assert_eq!(err, OUTPUT_ERR);
-    assert!(!sweep_out.exists(), "sweep must not create its output dir");
 }
 
 /// The write guard: a creature whose width drifted from the source, or whose
