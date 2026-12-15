@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The back-propagation tests NEAT-AI restored against this trainer now live
+  here (NEAT-AI #4241, step 2 of the two-step move): `tests/restored_backprop/`
+  holds one module per NEAT-AI `test/restored-backprop/` file, plus the
+  original tests that drove TypeScript functions NEAT-AI no longer has
+  (`AccumulationCounts`, `GenerationalDampening`, `Generation`,
+  `SingleLearningRateApplication` and the rest of `BiasConvergence`), now
+  calling neat-core's accumulate step and this crate's `BiasSignal`,
+  `WeightSignal` and `accumulate_creature_learning`. Each test names the
+  NEAT-AI test it ports; every change and every test not moved is stated
+  with its reason in its module. The NEAT-AI copies stay until this lands.
 - Frozen neurons and synapses stay as they are (issue #238, NEAT-AI-core#964).
   Gradient learning skips the bias of a `frozen: true` neuron and the weight of
   a `frozen: true` synapse, so both come back bit-identical, and the marks
