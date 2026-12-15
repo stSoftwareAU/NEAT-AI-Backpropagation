@@ -651,6 +651,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The adaptive and warm-restart learning-rate schedules now match NEAT-AI's
+  deleted TypeScript `calculateLearningRate` (NEAT-AI #4241). Adaptive decays by
+  `sqrt(decay)` per epoch and boosts ×1.3 on a plateau (error ratio 0.95–1) and
+  ×1.1 on improvement, and a worsening error cuts it by up to half; before, a
+  plateau cut the rate, a worsening error raised it ×1.3, and it never decayed. Non-finite error feedback is
+  ignored. Warm restart is cosine annealing (SGDR) between the initial rate and
+  `initial × decay^10`, restarting every 10 epochs; before, it decayed
+  geometrically. The adaptive rate stays capped at 1. NEAT-AI's TypeScript tests
+  of the schedule are restored in `tests/learning_rate_schedule.rs`, with the
+  period fixed at 10 because NEAT-AI refuses `warmRestartPeriod`.
+
 - **Builds against neat-core 0.13.0 — `CompiledNetwork`'s fields went private
   (neat-core #625 / #633; GRQ #4724).** neat-core 0.12.0 made every
   `CompiledNetwork` field private behind borrow-only accessors (neat-core #625 /

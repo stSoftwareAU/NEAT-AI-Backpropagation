@@ -511,7 +511,11 @@ crate rather than dropping the option.
 `--learning-rate` is the *initial* rate; `--learning-rate-strategy`
 (`fixed`, `decay`, `adaptive`, `warm-restart`) plus `--learning-rate-decay`
 schedule it per epoch, and each epoch's resolved rate is journalled as
-`learningRate`. `--normalise-gradients` divides multi-path gradients by
+`learningRate`. `decay` multiplies by the decay factor each epoch; `adaptive`
+decays by its square root and then boosts ×1.1 while the error improves, ×1.3
+on a plateau, or cuts by up to half when it worsens (capped at 1);
+`warm-restart` follows a cosine from the initial rate down to
+`initial × decay^10` and restarts every 10 epochs. `--normalise-gradients` divides multi-path gradients by
 `sqrt(path count)` (NEAT-AI #1872) so dense graphs stop multi-counting a
 neuron's signal.
 Recurrent / re-entrant creatures are refused by `train` (CLI and C ABI)
