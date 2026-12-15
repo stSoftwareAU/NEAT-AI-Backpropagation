@@ -5,7 +5,7 @@
 //! how an epoch's candidate is *judged*: the baseline, every candidate and the
 //! reported best are measured with it, and plain (non-scorer) acceptance keeps
 //! a candidate only when this measure falls. That is what NEAT-AI's `costName`
-//! and `customCost` did in the TypeScript loop.
+//! did in the TypeScript loop.
 //!
 //! A caller may also weight each output ([`TrainMeasure`]): one weight per
 //! output, each output's squared error multiplied by its weight before the
@@ -18,18 +18,17 @@
 
 use clap::ValueEnum;
 use neat_core::{
-    CompiledNetwork, cost_fx_sum_batch_packed, mae_sum_batch_packed, mse_record,
-    mse_sum_batch_packed, validate_output_weights, weighted_mse_record,
-    weighted_mse_sum_batch_packed,
+    CompiledNetwork, mae_sum_batch_packed, mse_record, mse_sum_batch_packed,
+    validate_output_weights, weighted_mse_record, weighted_mse_sum_batch_packed,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A cost the trainer can measure with.
 ///
-/// The names match NEAT-AI's cost names exactly (`MSE`, `MAE`, `RMSE`) and
-/// GRQ's custom FX cost (`CostFX`), so a caller passes its `costName` through
-/// unchanged. Any other name is refused when the request is parsed.
+/// The names match NEAT-AI's cost names exactly (`MSE`, `MAE`, `RMSE`), so a
+/// caller passes its `costName` through unchanged. Any other name is refused
+/// when the request is parsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ValueEnum)]
 pub enum TrainCost {
     /// Mean squared error: the historical, and default, measure.
@@ -47,11 +46,6 @@ pub enum TrainCost {
     #[serde(rename = "RMSE")]
     #[value(name = "RMSE")]
     Rmse,
-    /// GRQ's FX forecasting cost ([`neat_core::cost_fx_record`]). The creature
-    /// must have five outputs, one per forecast horizon.
-    #[serde(rename = "CostFX")]
-    #[value(name = "CostFX")]
-    CostFx,
 }
 
 impl TrainCost {
@@ -61,15 +55,11 @@ impl TrainCost {
             Self::Mse => "MSE",
             Self::Mae => "MAE",
             Self::Rmse => "RMSE",
-            Self::CostFx => "CostFX",
         }
     }
 
     /// Activate every packed `[inputs…, targets…]` record and return the sum of
     /// the per-record losses this cost averages.
-    ///
-    /// # Errors
-    /// CostFX on a creature without five outputs.
     pub(crate) fn sum_batch_packed(
         self,
         network: &mut CompiledNetwork,
@@ -77,17 +67,13 @@ impl TrainCost {
         inputs: usize,
         outputs: usize,
         forward_only: bool,
-    ) -> Result<f64, String> {
-        Ok(match self {
+    ) -> f64 {
+        match self {
             Self::Mse | Self::Rmse => {
                 mse_sum_batch_packed(network, packed, inputs, outputs, forward_only)
             }
             Self::Mae => mae_sum_batch_packed(network, packed, inputs, outputs, forward_only),
-            Self::CostFx => {
-                cost_fx_sum_batch_packed(network, packed, inputs, outputs, forward_only)
-                    .map_err(|e| e.to_string())?
-            }
-        })
+        }
     }
 
     /// The reported error for a loss sum over `records` records (non-zero).
@@ -205,9 +191,9 @@ impl<'a> TrainMeasure<'a> {
                 )
                 .map_err(|e| e.to_string())
             }
-            None => self
+            None => Ok(self
                 .cost
-                .sum_batch_packed(network, packed, inputs, outputs, forward_only),
+                .sum_batch_packed(network, packed, inputs, outputs, forward_only)),
         }
     }
 
@@ -249,15 +235,10 @@ mod tests {
         for cost in [TrainCost::Mse, TrainCost::Rmse] {
             assert_eq!(TrainMeasure::new(cost, Some(&weights)).check(2), Ok(()));
         }
-        for cost in [TrainCost::Mae, TrainCost::CostFx] {
-            let err = TrainMeasure::new(cost, Some(&weights))
-                .check(2)
-                .expect_err("weights with this cost must be refused");
-            assert_eq!(
-                err,
-                format!("outputWeights apply only to cost MSE or RMSE, not {cost}")
-            );
-        }
+        let err = TrainMeasure::new(TrainCost::Mae, Some(&weights))
+            .check(2)
+            .expect_err("weights with MAE must be refused");
+        assert_eq!(err, "outputWeights apply only to cost MSE or RMSE, not MAE");
     }
 
     #[test]
@@ -321,7 +302,6 @@ mod tests {
             (TrainCost::Mse, "MSE"),
             (TrainCost::Mae, "MAE"),
             (TrainCost::Rmse, "RMSE"),
-            (TrainCost::CostFx, "CostFX"),
         ] {
             assert_eq!(cost.as_str(), name);
             assert_eq!(serde_json::to_string(&cost).unwrap(), format!("\"{name}\""));
@@ -337,7 +317,9 @@ mod tests {
     fn an_unknown_cost_is_refused() {
         assert!(serde_json::from_str::<TrainCost>("\"HINGE\"").is_err());
         assert!(serde_json::from_str::<TrainCost>("\"mse\"").is_err());
-        assert!(TrainCost::from_str("CostFx", false).is_err());
+        // GRQ's CostFX was a cost here until FX moved to a weighted MSE.
+        assert!(serde_json::from_str::<TrainCost>("\"CostFX\"").is_err());
+        assert!(TrainCost::from_str("CostFX", false).is_err());
     }
 
     #[test]
@@ -350,6 +332,5 @@ mod tests {
         assert_eq!(TrainCost::Rmse.finalise(8.0, 2), 2.0);
         assert_eq!(TrainCost::Mse.finalise(8.0, 2), 4.0);
         assert_eq!(TrainCost::Mae.finalise(8.0, 2), 4.0);
-        assert_eq!(TrainCost::CostFx.finalise(8.0, 2), 4.0);
     }
 }

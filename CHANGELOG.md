@@ -761,6 +761,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- The `CostFX` train cost (GRQ's FX cost, NEAT-AI #4241). GRQ now trains FX
+  with MSE plus per-output weights, so nothing sends `CostFX` any more. The
+  `cost` capability advertises `MSE`, `MAE` and `RMSE`, and a request or
+  `--cost` naming `CostFX` is refused as an unknown cost.
+
 - The research subcommands `compare`, `diff`, `sweep`, `blocks` and
   `gradient-check`, with the modules only they used (`compare`, `sweep`,
   `blocks`, `blockwise`, `gradient_check`, `gene_facets`, `targets`), their

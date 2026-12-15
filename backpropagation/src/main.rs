@@ -271,8 +271,7 @@ enum Commands {
         deadline_epoch_ms: Option<u64>,
         /// What measures the error that picks the best epoch (NEAT-AI #4241).
         ///
-        /// `MAE`, `RMSE` and `CostFX` apply under plain acceptance only;
-        /// `CostFX` needs a creature with 5 outputs.
+        /// `MAE` and `RMSE` apply under plain acceptance only.
         #[arg(long, value_enum, default_value = "MSE")]
         cost: TrainCost,
         /// Per-output weights for `--cost`, comma-separated, one positive

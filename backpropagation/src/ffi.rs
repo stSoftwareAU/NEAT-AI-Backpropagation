@@ -282,7 +282,7 @@ pub struct TrainAbiRequest {
     #[serde(default, deserialize_with = "deserialize_deadline_epoch_ms")]
     pub deadline_epoch_ms: Option<u64>,
     /// The cost the run measures its error with (NEAT-AI #4241): `"MSE"`
-    /// (default), `"MAE"`, `"RMSE"` or `"CostFX"`. Any other name is refused.
+    /// (default), `"MAE"` or `"RMSE"`. Any other name is refused.
     #[serde(default)]
     pub cost: TrainCost,
     /// Optional per-output weights for `cost`: one positive, finite weight per
@@ -1052,7 +1052,7 @@ mod tests {
                 "version": NEAT_BACKPROP_COST_CAPABILITY_VERSION,
                 "requestField": "cost",
                 "cliFlag": "--cost",
-                "values": ["MSE", "MAE", "RMSE", "CostFX"],
+                "values": ["MSE", "MAE", "RMSE"],
             })
         );
 
