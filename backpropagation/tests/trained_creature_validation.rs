@@ -8,7 +8,6 @@
 
 use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
-use neat_ai_backpropagation::sweep::{SweepRequest, run_sweep};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, TrainCreature, TrainRequest, TrainResult, run_train,
 };
@@ -189,38 +188,4 @@ fn a_healthy_train_run_passes_the_gate_unchanged() {
     )
     .expect("a healthy run must pass");
     assert_eq!(repeat.best_json, result.best_json);
-}
-
-/// `sweep` writes a creature per step scale, so each one is gated as it is
-/// produced — a diverged candidate never reaches `candidates/`.
-#[test]
-fn sweep_refuses_to_write_a_candidate_with_a_non_finite_bias() {
-    let (dir, creature_path, data) = fixture(&[(1.0, 2.0), (2.0, 4.0)]);
-    let out = dir.path().join("sweep");
-    let scales = [0.01, 0.1];
-
-    let err = run_sweep(SweepRequest {
-        creature: &creature_path,
-        training_data: &data,
-        eval_data: None,
-        config: &diverging_config(),
-        max_records: None,
-        seed: 1,
-        step_scales: &scales,
-        outputs_only: false,
-        hidden_only: false,
-        skip_mse: true,
-        output_dir: &out,
-    })
-    .expect_err("a NaN candidate must not be written");
-
-    assert!(
-        err.contains("refusing to return a trained creature"),
-        "{err}"
-    );
-    assert!(err.contains("sweep candidate st="), "{err}");
-    assert!(
-        !out.join("candidates").join("st0.01000000.json").exists(),
-        "the invalid candidate must not reach disk"
-    );
 }

@@ -738,6 +738,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- The research subcommands `compare`, `diff`, `sweep`, `blocks` and
+  `gradient-check`, with the modules only they used (`compare`, `sweep`,
+  `blocks`, `blockwise`, `gradient_check`, `gene_facets`, `targets`), their
+  tests, the experiment scripts that drove them
+  (`run-blockwise-benchmark.sh`, `run-target-selection-benchmark.sh`,
+  `run-cohort-scoring-benchmark.sh` and its test, `benchmark-cohort.py`,
+  `run-gradient-diagnostics.sh`, `run-production-win.sh`,
+  `extract-bin-slice.sh`, `ts-compare.ts`, `ts-bin.ts`), the cohort
+  experiment workflow and their README sections. Their results are recorded
+  (issues #40, #105, #107, #108, #225; `docs/production-win.json`), the
+  TypeScript side of the `compare` / `diff` parity harness no longer exists in
+  NEAT-AI, and production (GRQ and NEAT-AI) only calls `train` and the C ABI.
+  `train`, its options and the C ABI are unchanged.
+
 - `AggregateKind`, `AggregateNeuron`, `PropagateLayout::aggregates` and
   `PropagateLayout::linearise_aggregates`; neat-core owns aggregate selection.
 
