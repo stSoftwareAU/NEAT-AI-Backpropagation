@@ -3,7 +3,7 @@
 //!
 //! The reverse-topological loop itself lives in neat-core
 //! ([`neat_core::propagate_topological_loop_with_roles`]), which also trains the
-//! aggregate squashes (`IF` / `MINIMUM` / `MAXIMUM` / `MEAN`) through the links
+//! aggregate squashes (`IF` / `MINIMUM` / `MAXIMUM`) through the links
 //! that carried each record's activation (neat-core #929). This module is the
 //! creature/training-data bridge (issue #2).
 
@@ -705,6 +705,13 @@ mod tests {
 
     /// Every aggregate kind around standard neurons, two inputs, records that
     /// flip the `IF` branch and the `MINIMUM` / `MAXIMUM` winners.
+    ///
+    /// Neuron `me` was a `MEAN` of `iff` and `mn` (weights 0.6 / -0.8) until
+    /// neat-core v0.44.0 dropped `MEAN` (core #982). It is now an `IDENTITY`
+    /// neuron with the weights halved (0.3 / -0.4), which gives the same
+    /// activation. [`MIXED_AGGREGATES_SIGNAL`] was recorded again with the
+    /// pre-#929 trainer (commit `32b9463^`) on this creature, so the check
+    /// still compares against the old trainer.
     const MIXED_AGGREGATES: &str = r#"{
       "semanticVersion": "4.0.0",
       "forwardOnly": true,
@@ -717,7 +724,7 @@ mod tests {
         {"type":"hidden","uuid":"iff","bias":0.0,"squash":"IF"},
         {"type":"hidden","uuid":"mn","bias":0.15,"squash":"MINIMUM"},
         {"type":"hidden","uuid":"mx","bias":-0.05,"squash":"MAXIMUM"},
-        {"type":"hidden","uuid":"me","bias":0.0,"squash":"MEAN"},
+        {"type":"hidden","uuid":"me","bias":0.0,"squash":"IDENTITY"},
         {"type":"output","uuid":"o1","bias":0.1,"squash":"TANH"}
       ],
       "synapses": [
@@ -735,8 +742,8 @@ mod tests {
         {"fromUUID":"p","toUUID":"mx","weight":-0.7},
         {"fromUUID":"n","toUUID":"mx","weight":0.45},
         {"fromUUID":"c","toUUID":"mx","weight":0.25},
-        {"fromUUID":"iff","toUUID":"me","weight":0.6},
-        {"fromUUID":"mn","toUUID":"me","weight":-0.8},
+        {"fromUUID":"iff","toUUID":"me","weight":0.3},
+        {"fromUUID":"mn","toUUID":"me","weight":-0.4},
         {"fromUUID":"me","toUUID":"o1","weight":0.9},
         {"fromUUID":"mx","toUUID":"o1","weight":-0.4},
         {"fromUUID":"c","toUUID":"o1","weight":0.3}
@@ -748,7 +755,7 @@ mod tests {
     /// the loop), printed with `{:?}`. Moving the selection into neat-core
     /// must not change it: every count and flag matches exactly, and every
     /// number within float rounding (see [`assert_debug_close`]).
-    const MIXED_AGGREGATES_SIGNAL: &str = "LearningSignal { biases: [BiasSignal { count: 6.0, total_adjusted_bias: -13.571812763810158, no_change: false }, BiasSignal { count: 5.0, total_adjusted_bias: -1.1187030673027039, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 0.09490969777107239, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -0.618896558880806, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 1.46538907289505, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -0.8053874485194683, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -2.4605325367301702, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -0.0725177600979805, no_change: false }], weights: [WeightSignal { count: 6.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.8000000268220901, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -10.216597318649292, total_negative_adjusted_value: -2.0552157908678055 }, WeightSignal { count: 5.0, total_positive_activation: 2.5, total_negative_activation: 1.199999988079071, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: 1.362530767917633, total_negative_adjusted_value: -0.8360134810209274 }, WeightSignal { count: 5.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.600000023841858, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: -0.014098882675170898, total_negative_adjusted_value: -0.30652058124542236 }, WeightSignal { count: 6.0, total_positive_activation: 3.600000023841858, total_negative_activation: 1.199999988079071, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: -3.7275190353393555, total_negative_adjusted_value: -0.49757125973701477 }, WeightSignal { count: 0.0, total_positive_activation: 0.0, total_negative_activation: 0.0, count_positive: 0.0, count_negative: 0.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 1.2959522306919098, total_negative_activation: 0.5716699957847595, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 0.8259871900081635, total_negative_adjusted_value: -0.45721134543418884 }, WeightSignal { count: 3.0, total_positive_activation: 0.5900000333786011, total_negative_activation: 1.6799998879432678, count_positive: 1.0, count_negative: 2.0, total_positive_adjusted_value: 0.35970988869667053, total_negative_adjusted_value: -0.8158911168575287 }, WeightSignal { count: 3.0, total_positive_activation: 2.0, total_negative_activation: 0.8999999761581421, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 0.09362562000751495, total_negative_adjusted_value: -0.3146909773349762 }, WeightSignal { count: 2.0, total_positive_activation: 0.0, total_negative_activation: 0.9769912958145142, count_positive: 0.0, count_negative: 2.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -1.1764130890369415 }, WeightSignal { count: 3.0, total_positive_activation: 0.0, total_negative_activation: 3.4299997687339783, count_positive: 0.0, count_negative: 3.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -2.5179302096366882 }, WeightSignal { count: 1.0, total_positive_activation: 0.0, total_negative_activation: 1.0, count_positive: 0.0, count_negative: 1.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -0.4996568560600281 }, WeightSignal { count: 2.0, total_positive_activation: 0.049958374351263046, total_negative_activation: 0.40532130002975464, count_positive: 1.0, count_negative: 1.0, total_positive_adjusted_value: -0.03292738273739815, total_negative_adjusted_value: 0.269900381565094 }, WeightSignal { count: 1.0, total_positive_activation: 1.3700000047683716, total_negative_activation: 0.0, count_positive: 1.0, count_negative: 0.0, total_positive_adjusted_value: -0.3136894106864929, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 3.0999999046325684, total_negative_activation: 0.15000000596046448, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 1.4162710309028625, total_negative_adjusted_value: -0.2421880066394806 }, WeightSignal { count: 6.0, total_positive_activation: 2.0907617807388306, total_negative_activation: 1.7803359925746918, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: 0.767593652009964, total_negative_adjusted_value: -0.9526760876178741 }, WeightSignal { count: 6.0, total_positive_activation: 0.0, total_negative_activation: 3.8593893349170685, count_positive: 0.0, count_negative: 6.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 2.6352002322673798 }, WeightSignal { count: 6.0, total_positive_activation: 1.6541826650500298, total_negative_activation: 0.017299175262451172, count_positive: 5.0, count_negative: 1.0, total_positive_adjusted_value: 0.7471332028508186, total_negative_adjusted_value: -0.015222295187413692 }, WeightSignal { count: 6.0, total_positive_activation: 1.4752248227596283, total_negative_activation: 0.17247086763381958, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: -0.46899281442165375, total_negative_adjusted_value: 0.15004616230726242 }, WeightSignal { count: 6.0, total_positive_activation: 3.549999922513962, total_negative_activation: 1.6500000059604645, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -3.7895047664642334, total_negative_adjusted_value: -0.3259391039609909 }] }";
+    const MIXED_AGGREGATES_SIGNAL: &str = "LearningSignal { biases: [BiasSignal { count: 6.0, total_adjusted_bias: -13.571812763810158, no_change: false }, BiasSignal { count: 5.0, total_adjusted_bias: -1.4761449694633484, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 1.056907206773758, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -1.237793043255806, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: 2.0307781398296356, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -0.8053874485194683, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -0.8236491363495588, no_change: false }, BiasSignal { count: 6.0, total_adjusted_bias: -0.0725177600979805, no_change: false }], weights: [WeightSignal { count: 6.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.8000000268220901, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -10.216597318649292, total_negative_adjusted_value: -2.0552157908678055 }, WeightSignal { count: 5.0, total_positive_activation: 2.5, total_negative_activation: 1.199999988079071, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: 0.9756469130516052, total_negative_adjusted_value: -0.8367532342672348 }, WeightSignal { count: 5.0, total_positive_activation: 3.4000000059604645, total_negative_activation: 1.600000023841858, count_positive: 3.0, count_negative: 2.0, total_positive_adjusted_value: -0.7081978097558022, total_negative_adjusted_value: -0.309605248272419 }, WeightSignal { count: 6.0, total_positive_activation: 3.600000023841858, total_negative_activation: 1.199999988079071, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: -2.775038003921509, total_negative_adjusted_value: -0.4880547821521759 }, WeightSignal { count: 0.0, total_positive_activation: 0.0, total_negative_activation: 0.0, count_positive: 0.0, count_negative: 0.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 1.2959522306919098, total_negative_activation: 0.5716699957847595, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 0.6152125895023346, total_negative_adjusted_value: -0.4570866823196411 }, WeightSignal { count: 3.0, total_positive_activation: 0.5900000333786011, total_negative_activation: 1.6799998879432678, count_positive: 1.0, count_negative: 2.0, total_positive_adjusted_value: 0.36541977524757385, total_negative_adjusted_value: -0.6237822473049164 }, WeightSignal { count: 3.0, total_positive_activation: 2.0, total_negative_activation: 0.8999999761581421, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: -0.5127486884593964, total_negative_adjusted_value: -0.31438201665878296 }, WeightSignal { count: 2.0, total_positive_activation: 0.0, total_negative_activation: 0.9769912958145142, count_positive: 0.0, count_negative: 2.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -1.1804365813732147 }, WeightSignal { count: 3.0, total_positive_activation: 0.0, total_negative_activation: 3.4299997687339783, count_positive: 0.0, count_negative: 3.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -1.948860764503479 }, WeightSignal { count: 1.0, total_positive_activation: 0.0, total_negative_activation: 1.0, count_positive: 0.0, count_negative: 1.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: -0.49931374192237854 }, WeightSignal { count: 2.0, total_positive_activation: 0.049958374351263046, total_negative_activation: 0.40532130002975464, count_positive: 1.0, count_negative: 1.0, total_positive_adjusted_value: -0.03292738273739815, total_negative_adjusted_value: 0.269900381565094 }, WeightSignal { count: 1.0, total_positive_activation: 1.3700000047683716, total_negative_activation: 0.0, count_positive: 1.0, count_negative: 0.0, total_positive_adjusted_value: -0.3136894106864929, total_negative_adjusted_value: 0.0 }, WeightSignal { count: 3.0, total_positive_activation: 3.0999999046325684, total_negative_activation: 0.15000000596046448, count_positive: 2.0, count_negative: 1.0, total_positive_adjusted_value: 1.4162710309028625, total_negative_adjusted_value: -0.2421880066394806 }, WeightSignal { count: 6.0, total_positive_activation: 2.0907617807388306, total_negative_activation: 1.7803359925746918, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: 0.1403651088476181, total_negative_adjusted_value: -0.41857529431581497 }, WeightSignal { count: 6.0, total_positive_activation: 0.0, total_negative_activation: 3.8593893349170685, count_positive: 0.0, count_negative: 6.0, total_positive_adjusted_value: 0.0, total_negative_adjusted_value: 1.091444469988346 }, WeightSignal { count: 6.0, total_positive_activation: 1.6541826650500298, total_negative_activation: 0.017299175262451172, count_positive: 5.0, count_negative: 1.0, total_positive_adjusted_value: 0.7471332028508186, total_negative_adjusted_value: -0.015222295187413692 }, WeightSignal { count: 6.0, total_positive_activation: 1.4752248227596283, total_negative_activation: 0.17247086763381958, count_positive: 4.0, count_negative: 2.0, total_positive_adjusted_value: -0.46899281442165375, total_negative_adjusted_value: 0.15004616230726242 }, WeightSignal { count: 6.0, total_positive_activation: 3.549999922513962, total_negative_activation: 1.6500000059604645, count_positive: 3.0, count_negative: 3.0, total_positive_adjusted_value: -3.7895047664642334, total_negative_adjusted_value: -0.3259391039609909 }] }";
 
     #[test]
     fn aggregates_train_exactly_as_they_did_when_linearised_in_this_crate() {
@@ -953,21 +960,6 @@ mod tests {
         assert!(bias_count(&creature, &learning, "h2") > 0.0);
         assert_eq!(bias_count(&creature, &learning, "m"), 0.0);
         assert_eq!(bias_count(&creature, &learning, "h1"), 0.0);
-    }
-
-    #[test]
-    fn mean_output_propagates_blame_to_every_branch() {
-        // o1 = mean(h1=1, h2=2) = 1.5; target 3 ⇒ both branches carry blame.
-        let (creature, learning) =
-            learn_one(&AGGREGATE_OUTPUT.replace("{SQUASH}", "MEAN"), 1.0, 3.0);
-        assert!(
-            bias_count(&creature, &learning, "o1") > 0.0,
-            "MEAN output must accumulate a bias signal"
-        );
-        assert!(bias_count(&creature, &learning, "h1") > 0.0);
-        assert!(bias_count(&creature, &learning, "h2") > 0.0);
-        assert!(weight_count(&creature, &learning, "h1") > 0.0);
-        assert!(weight_count(&creature, &learning, "h2") > 0.0);
     }
 
     #[test]

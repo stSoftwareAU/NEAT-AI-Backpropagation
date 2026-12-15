@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The back-propagation tests NEAT-AI restored against this trainer now live
+  here (NEAT-AI #4241, step 2 of the two-step move): `tests/restored_backprop/`
+  holds one module per NEAT-AI `test/restored-backprop/` file, plus the
+  original tests that drove TypeScript functions NEAT-AI no longer has
+  (`AccumulationCounts`, `GenerationalDampening`, `Generation`,
+  `SingleLearningRateApplication` and the rest of `BiasConvergence`), now
+  calling neat-core's accumulate step and this crate's `BiasSignal`,
+  `WeightSignal` and `accumulate_creature_learning`. Each test names the
+  NEAT-AI test it ports; every change and every test not moved is stated
+  with its reason in its module. The NEAT-AI copies stay until this lands.
 - Frozen neurons and synapses stay as they are (issue #238, NEAT-AI-core#964).
   Gradient learning skips the bias of a `frozen: true` neuron and the weight of
   a `frozen: true` synapse, so both come back bit-identical, and the marks
@@ -514,6 +524,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `quality.sh` runs it on every PR.
 
 ### Changed
+
+- Two `MEAN` unit tests moved off `MEAN` now that neat-core v0.44.0 dropped it
+  (core #982). `mean_output_propagates_blame_to_every_branch` is dropped,
+  because no creature can have a `MEAN` neuron any more. In
+  `aggregates_train_exactly_as_they_did_when_linearised_in_this_crate` the
+  `MEAN` neuron is now an `IDENTITY` neuron with the same activation, and the
+  expected signal was recorded again with the pre-#929 trainer, so it still
+  checks against the old trainer.
 
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
