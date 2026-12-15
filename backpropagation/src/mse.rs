@@ -4,7 +4,7 @@
 //!
 //! The loss maths lives in `neat-core`; this module only maps the creature's
 //! shape onto core's streaming helper and keeps the fail-loud empty-corpus
-//! contract that `train` and `sweep` rely on (issue #32).
+//! contract that `train` relies on (issue #32).
 
 use crate::cost::{TrainCost, TrainMeasure};
 use crate::deadline::Deadline;
@@ -421,7 +421,7 @@ mod tests {
     }
 
     /// An empty corpus must stay a loud error — core reports `(0.0, 0)`
-    /// silently, and `train`/`sweep` would read that as a perfect score.
+    /// silently, and `train` would read that as a perfect score.
     #[test]
     fn zero_records_is_an_error() {
         let dir = tempdir().unwrap();

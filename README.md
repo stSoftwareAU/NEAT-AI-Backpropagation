@@ -149,40 +149,12 @@ set both unless you re-include `target-cpu=native`.
 ## CLI
 
 ```bash
-cargo run -p neat_ai_backpropagation --release -- compare \
-  ~/src/GRQ-cluster/network.json \
-  /tmp/grq-slice \
-  --max-records 256 --seed 1 --out rust-compare.json
-
-cargo run -p neat_ai_backpropagation --release -- diff \
-  rust-compare.json ts-compare.json
-
 cargo run -p neat_ai_backpropagation --release -- train \
   ~/src/GRQ-cluster/network.json \
   /tmp/grq-train-slice \
   --epochs 4 --max-records 2048 --seed 1 \
   --scorer ../NEAT-AI-scorer/target/release/rust_scorer \
   --output-dir .backprop --trace-store .backprop/traces
-
-cargo run -p neat_ai_backpropagation --release -- sweep \
-  ~/src/GRQ-cluster/network.json \
-  ~/src/GRQ/.trainData-binary_116 \
-  --skip-mse --step-scales 0.002,0.01 \
-  --output-dir .backprop/sweep
-
-cargo run -p neat_ai_backpropagation --release -- blocks \
-  ~/src/GRQ-cluster/network.json \
-  ~/src/GRQ/.trainData-binary_116 \
-  --strategies neuron,neighbourhood,output-head --skip-mse \
-  --scorer ../NEAT-AI-scorer/target/release/rust_scorer \
-  --output-dir .backprop/blocks
-
-cargo run -p neat_ai_backpropagation --release -- gradient-check \
-  ~/src/GRQ-cluster/network.json \
-  /tmp/grq-train-slice \
-  --max-records 512 --sample-biases 20 --sample-weights 40 \
-  --facet-min-scored 5 --rank-limit 5 \
-  --output-dir .backprop/grad-check
 ```
 
 `--version` reports `CARGO_PKG_VERSION`. Train journals that version in
@@ -192,10 +164,7 @@ cargo run -p neat_ai_backpropagation --release -- gradient-check \
 only when post-apply MSE is strictly lower than the best so far
 (rollback otherwise). `--accept-always` keeps the candidate anyway
 (for a later full-corpus `rust_scorer` check). `--acceptance scorer`
-makes the scorer the judge instead (issue #104, below). `sweep`
-accumulates once and writes one candidate per `--step-scales` entry;
-`blocks` accumulates once and writes one candidate per *region* of the
-creature (issue #105, below).
+makes the scorer the judge instead (issue #104, below).
 
 ### Scorer-guided acceptance (issue #104)
 
@@ -333,7 +302,7 @@ with `CREATURE=` / `DATA_DIR=` to repeat the comparison on real GRQ history.
 Every gene's proposal is computed as if the other genes hold still, so
 moving all of them the whole way at once overshoots on a large creature —
 thousands of genes move together on the GRQ network. The defaults are
-therefore sweep-informed rather than full-jump:
+therefore measured rather than full-jump:
 
 > `--step-scale` is a **per-gene** factor, so it does not describe a
 > fixed-sized whole-creature step. The `0.01` default was measured when the
@@ -346,14 +315,13 @@ therefore sweep-informed rather than full-jump:
 
 | Flag | Default | Why |
 | ---- | ------- | --- |
-| `--step-scale` | `0.01` | Top of sweep's own grid; `1.0` raised production MSE 0.6515 → 0.7505 |
+| `--step-scale` | `0.01` | Top of the measured step-scale grid; `1.0` raised production MSE 0.6515 → 0.7505 |
 | `--max-backtracks` | `6` | Line search (#38) halves further on a rejected apply |
 | `--maximum-bias-adjustment-scale` | `1.0` | ±10 (the `BackpropConfig` / TypeScript parity default) is huge per gene |
 | `--maximum-weight-adjustment-scale` | `1.0` | as above |
 
-`BackpropConfig::default()` keeps the ±10 clamps because `compare` must
-mirror the TypeScript harness byte for byte; only the trainer CLI caps at
-±1.
+`BackpropConfig::default()` keeps the ±10 clamps of the TypeScript
+trainer; only the trainer CLI caps at ±1.
 
 ```mermaid
 flowchart LR
@@ -417,8 +385,7 @@ cargo run -p neat_ai_backpropagation --release -- train \
   `relativeL2`, `relativeRms` — reported for the whole update and split by
   `biases` / `weights` and `hidden` / `output`. Scorer-guided candidate lines
   carry the same fields per attempt or ladder rung, so a realised update norm
-  sits beside the `scoreDelta` it produced; `blocks.json` records it per block
-  candidate for the same correlation.
+  sits beside the `scoreDelta` it produced.
 - **An unusable budget is refused**, not ignored: a zero, negative or
   non-finite budget (or `--trust-region-max-genes 0`) fails before the corpus
   is read, and a budget cannot bound a non-finite update norm.
@@ -442,178 +409,6 @@ corpus, seed and epoch budget through an unbudgeted control arm and one arm per
 update norm, wall clock and wins/hour. Point it at production with
 `CREATURE=` / `DATA_DIR=` to choose a budget on a current production-size
 creature.
-
-### Blockwise candidates (issue #105)
-
-`--step-scale` shrinks *how far* the whole creature moves. `blocks`
-changes *what moves*: one accumulation pass over the corpus is carved
-into small regions, and each region becomes its own candidate creature
-for `NEAT-AI-scorer` to judge.
-
-```bash
-cargo run -p neat_ai_backpropagation --release -- blocks \
-  ~/src/GRQ-cluster/network.json \
-  ~/src/GRQ/.trainData-binary_116 \
-  --strategies neuron,neighbourhood,output-head,subgraph,top-genes \
-  --blocks-per-strategy 8 --radius 1 --skip-mse \
-  --scorer ../NEAT-AI-scorer/target/release/rust_scorer \
-  --output-dir .backprop/blocks
-```
-
-| Strategy | Genes it moves |
-| -------- | -------------- |
-| `global` | Every gene — the whole-creature apply, kept for parity |
-| `neuron` | One neuron's bias plus every synapse incident to it |
-| `neighbourhood` | One neuron plus its neighbours out to `--radius` hops |
-| `output-head` | Output neurons and the synapses that reach them |
-| `subgraph` | A seeded random connected subgraph of `--subgraph-size` neurons |
-| `top-genes` | The `--top-genes` loudest genes by proposal magnitude |
-
-Focus neurons for `neuron` / `neighbourhood` / `subgraph` are chosen by
-the target-selection strategy below (issue #108) — by default the hidden
-neurons the accumulation pass left the strongest evidence for — so the
-blocks land where the signal is. Blocks selecting no gene, and blocks
-selecting genes an earlier block already selected, are dropped rather
-than costing a duplicate scorer run; both counts are reported on stderr
-and as `droppedEmptyBlocks` / `droppedDuplicateBlocks` in `blocks.json`,
-never swallowed. `--radius 0` is refused, since it would make every
-neighbourhood block a duplicate of its `neuron` block.
-
-A block's size follows the graph, not the flag: `--radius` and
-`--subgraph-size` bound the *neurons*, and each selected neuron brings
-every synapse incident to it. Around a hub neuron a radius-1 block can
-therefore be most of the creature — `geneCount` on each candidate record
-says how large it actually came out, and `neuron` / `top-genes` are the
-strategies that stay small by construction.
-
-- **One pass, many candidates.** The corpus is accumulated **once** for the
-  learning signal; every block is that same signal restricted to its genes,
-  so a block candidate is exactly the whole-creature candidate with the rest
-  of the creature held still. `--skip-mse` drops the per-candidate MSE pass,
-  which is the only *learning-side* reread; `--scorer` still hands the
-  corpus to `rust_scorer` once per candidate, because that is what scoring
-  a candidate independently costs.
-- **Each candidate is judged on its own.** With `--scorer`, the baseline
-  is scored once and every written candidate is scored independently;
-  `scoreDelta` and `scoreWin` (against `--min-score-improvement`, default
-  `1e-6`) are recorded per candidate, and the CLI prints the winners best
-  first. A win margin without `--scorer` is refused, as it is on `train`.
-- **Metadata names the genes.** `blocks.json` records, per candidate, the
-  `strategy`, the focus neuron, the UUIDs of every selected neuron, the
-  export index and from/to pair of every selected synapse, how many genes
-  actually moved, and the candidate's relative path. A block whose genes all held still
-  writes no candidate and is counted in `unmovedBlocks`. The listing is
-  literal, so on the GRQ creature the `global` row alone names all 22k
-  synapses — drop `global` from `--strategies` when only the small blocks
-  matter.
-
-```mermaid
-flowchart TD
-    A[accumulate once over the corpus] --> B[proposal magnitude per gene]
-    B --> C[plan blocks: neuron / neighbourhood / output head / subgraph / top genes]
-    C --> D[mask the one signal to each block]
-    D --> E[apply at --step-scale → candidate creature]
-    E --> F[rust_scorer scores the candidate on its own]
-    F --> G[blocks.json: strategy, selected genes, scoreDelta, scoreWin]
-```
-
-`scripts/run-blockwise-benchmark.sh <rust_scorer>` runs the same
-creature, corpus and step scale through `--strategies global` and through
-the blockwise strategies, and prints candidates, scorer wins, elapsed
-seconds and **wins/hour** for each. Point it at the production creature
-and corpus with `CREATURE=` / `DATA_DIR=` to measure the comparison
-there.
-
-### Evidence-driven target selection (issue #108)
-
-`sparse_ratio` decides *how much* of the network participates in a pass.
-This decides *where the scorer runs are spent* afterwards. On an already
-highly evolved creature a scorer run is the scarce resource, so drawing
-focus neurons uniformly at random spends most of them on genes the
-accumulation pass gave no usable signal for.
-
-The same single accumulation pass already measures everything the ranking
-needs, so the evidence costs nothing extra:
-
-| Flag | Default | Meaning |
-| ---- | ------- | ------- |
-| `--target-selection` | `evidence` | `evidence` ranks candidates on the accumulated signal; `random` is the uniform draw the heuristic is measured against |
-| `--random-control-fraction` | `0.0` | Share of every focus draw reserved for a uniform random control target, `0.0`–`1.0`. Refused above `0.0` on a `random` run, whose whole draw is already the control |
-
-A target's score is a weighted sum of five normalised signals, each
-scaled by the pool's own maximum so the score means "loudest *here*":
-
-| Signal | Weight | Why |
-| ------ | ------ | --- |
-| Error mass | 0.35 | Accumulated absolute error is the evidence something here is wrong |
-| Relative proposal | 0.30 | `proposal / (proposal + parameter)`, gated by the pool-normalised absolute move, so a real experiment ranks above an infinitesimal move against a near-zero parameter |
-| Activity | 0.15 | A neuron few records produced learning for, or whose activation never moves, gives an unreliable gradient |
-| Consistency | 0.15 | Per-record weight proposals pulling the same way beat records that cancel out |
-| Degree | 0.05 | Fan-in / fan-out is a secondary structural tie-break, not evidence |
-
-Longest-path depth is recorded as a rank feature but **not** scored: no
-measurement in this crate establishes which direction depth should push,
-so weighting it would be a guess dressed as evidence. Finite-difference
-sign confidence is absent for the same reason it is cheap here to say so
-— it needs the `gradient-check` probes, which one accumulation pass does
-not produce. The weights are fixed and documented rather than tuned per
-corpus — a per-corpus weighting is exactly the private, domain-specific
-logic this public repository must not carry.
-
-The ranking is only as wide as the pass that fed it: with
-`sparse_ratio < 1.0` the pass accumulates for its own random subset
-alone, so the evidence terms are zero outside it and the ranking
-degenerates to "rank that subset". `blocks` prints a warning when the two
-are combined rather than leaving it to be discovered in the rank
-features.
-
-- **Every candidate says why it was picked.** Each focus candidate in
-  `blocks.json` carries `selection`: the `source` (`evidence` or
-  `randomControl`), the target's `rank`, its `score`, and every rank
-  feature above. `global`, `output-head` and `top-genes` select a region
-  rather than a target, so they carry no `selection`.
-- **The control arm keeps the heuristic honest.**
-  `--random-control-fraction 0.25` reserves a quarter of every focus draw
-  for a uniform draw over the targets exploitation did *not* take, so a
-  run measures its own heuristic and still finds accidental wins. A
-  non-zero fraction always keeps at least one control target — which means
-  a fraction below `1 / --blocks-per-strategy` buys a larger control share
-  than asked for — and a fraction outside `0.0`–`1.0` is refused rather
-  than clamped.
-- **The in-run comparison is a tail comparison.** Because the control arm
-  draws from what exploitation did not take, it can never draw a
-  top-ranked target, which flatters the evidence arm. Read
-  `selectionComparison` as "top-k evidence vs the ranking's tail"; the
-  unbiased measurement is two runs, one per `--target-selection`, which is
-  what the benchmark script below does.
-- **Both arms are timed.** Every candidate records `scorerSeconds`, and a
-  scored run writes `selectionComparison` — `candidatesScored`, `wins`,
-  `scorerSeconds`, `winsPerHour`, `totalScoreGain`, `scoreGainPerHour`
-  and `bestScoreDelta` per arm. `winsPerHour` is `null` when an arm spent
-  no scorer time, never a rate divided out of nothing, and only *positive*
-  score deltas count towards the gain: a rejected candidate is rolled
-  back, so its loss is not a negative gain.
-
-```mermaid
-flowchart TD
-    A[accumulate once over the corpus] --> B[per-neuron trace: error mass, activation count/range]
-    A --> C[per-gene accumulators: proposal, direction split]
-    B --> D[rank targets: weighted evidence score]
-    C --> D
-    D --> E{exploit vs random control}
-    E -->|1 − fraction| F[top-ranked targets]
-    E -->|fraction| G[uniform draw over the rest]
-    F --> H[blocks → candidates → rust_scorer]
-    G --> H
-    H --> I[blocks.json: selection features + wins/hour and gain/hour per arm]
-```
-
-`scripts/run-target-selection-benchmark.sh <rust_scorer>` runs the same
-creature, corpus, seed and step scale through `--target-selection
-evidence` and `--target-selection random`, and prints candidates, scorer
-wins, best score delta, elapsed seconds, **wins/hour** and **score
-gain/hour** for each arm. Point it at the production creature and corpus
-with `CREATURE=` / `DATA_DIR=` to measure the comparison there.
 
 ### Train record sampling (issue #77)
 
@@ -660,10 +455,6 @@ flowchart TD
     H --> I[accumulate]
     H --> J[before / after MSE]
 ```
-
-Only `train` samples. `compare`, `sweep`, and `gradient-check` keep the
-prefix cap — they are parity and diagnostic surfaces where reading the
-same leading bytes as the TypeScript harness is the point.
 
 ### Train trace store (issue #78)
 
@@ -723,202 +514,14 @@ schedule it per epoch, and each epoch's resolved rate is journalled as
 `learningRate`. `--normalise-gradients` divides multi-path gradients by
 `sqrt(path count)` (NEAT-AI #1872) so dense graphs stop multi-counting a
 neuron's signal.
-`gradient-check` (issue #40) compares per-gene proposal Δ to a
-finite-difference ∂MSE/∂θ and reports sign-agreement by gene class, and
-stratifies that agreement by squash and local topology (issue #107,
-below).
-
-Recurrent / re-entrant creatures are refused by every subcommand that
-drives the accumulate engine — `compare`, `gradient-check`, `sweep`, and
-`train` — through the shared
-`creature_io::load_forward_only_creature` loader (issue #54).
-
-### Cohort scoring of sweep and block candidates (issue #225)
-
-`rust_scorer --cohort <dir> <data>` (NEAT-AI-scorer#683) scores a
-directory of creatures in one pass. `scripts/run-cohort-scoring-benchmark.sh`
-runs `sweep` and `blocks` once each (no extra accumulate scan) and scores
-every emitted candidate plus the incumbent three ways: one scorer process
-per creature (the per-candidate path `blocks --scorer` uses), one
-`rust_scorer <dir>` call (the batch path `score_creatures` uses) and one
-`--cohort` call. Cohort mode hosts MSE/RMSE only, forward-only creatures
-only, no HYPOT/HYPOTv2/MEAN neurons and at most 65,536 union nodes;
-otherwise it prints `[cohort] fallback to directory mode: <reason>` and
-scores as a directory. The script exits 1 if cohort scores differ from
-standalone scores by more than 1e-6 relative.
-
-```bash
-scripts/run-cohort-scoring-benchmark.sh path/to/rust_scorer
-```
-
-`CREATURE` and `DATA_DIR` may point at production inputs. They are only read:
-the script never generates into or modifies them, exits 2 before writing
-anything when `DATA_DIR` holds no `*.bin` files or `CREATURE` is missing, and
-refuses a path that overlaps a directory under `OUT` that the run clears.
-Unset, the synthetic creature and corpus are generated inside `OUT`.
-
-Indicative timings from a shared, parallel container host, scorer built
-from NEAT-AI-scorer commit `c6af5d9` with thin LTO; layered forward-only
-creature (3 x 48 `IDENTITY` neurons, seeded random weights), 12,500
-records, median of 3 rounds:
-
-| Candidates | Creatures | Standalone | Directory | Cohort | Activations vs directory | Synapses vs directory |
-| ---------- | --------- | ---------- | --------- | ------ | ------------------------ | --------------------- |
-| `sweep` (dense) | 9 | 0.129 s | 0.075 s | 0.045 s | 1.00x | 1.00x |
-| `blocks` (sparse) | 11 | 0.159 s | 0.077 s | 0.048 s | 0.66x | 0.90x |
-
-The ratios are cohort divided by directory, so lower is better. Cohort
-scores were bit-identical to standalone scores and the ranking was
-identical. A `--cost MAE` run fell back to directory mode (one
-`[cohort] fallback` line on stderr) and took about 0.10 s (`sweep`) and
-0.11 s (`blocks`), against 0.075 s and 0.077 s for MSE directory mode. The
-gap includes the different cost function, so it bounds the fallback
-overhead rather than isolating it.
-
-The same run measured the realised gain. The single accumulate pass took
-1.59 s for `sweep` and 1.58 s for `blocks`. Realised gain per elapsed hour
-is the best score delta × 3600 / (accumulate + scoring seconds):
-
-| Candidates | Standalone | Directory | Cohort |
-| ---------- | ---------- | --------- | ------ |
-| `sweep` | 104.9 | 108.4 | 110.3 |
-| `blocks` | 9.51 | 9.99 | 10.17 |
-
-Cohort scoring is about 1.6x faster than directory mode and 2.9–3.3x
-faster than standalone. On this fixture, though, the one accumulate pass
-dominates elapsed time, so realised gain per hour rises only about 2% over
-directory mode and about 5–7% over standalone. The scoring share grows
-with corpus and candidate count, which is where the cohort saving would
-show.
-
-- Sparse block candidates share more than dense sweep candidates: a sweep
-  moves every gene, so nothing is shared, yet cohort is still faster.
-- In a densely layered creature the dirty cone of one changed neuron is
-  everything downstream, which bounds how much a block can share.
-
-Cohort scoring is a measured but small improvement for these candidates, and
-this issue changes no product code. `blocks --scorer` scores each candidate in its own
-process so it can charge per-candidate scorer seconds to the issue #108
-arm comparison, and `ladder` (`score_creatures`) cannot pass `--cohort` to
-scorers released before NEAT-AI-scorer#683 without breaking them. The
-benchmark script is the deliverable. Acceptance and deadlines are
-unchanged.
-
-### Gradient diagnostics by gene class and squash (issue #107)
-
-A NEAT creature is heterogeneous. One whole-creature sign-agreement
-percentage says nothing about *where* the proposal is trustworthy: a
-TANH pinned at ±1, an aggregate output, a dead ReLU and a shallow
-identity chain all sit in the same graph. `gradient-check` therefore
-labels every probed gene and aggregates the outcome across every facet
-at once, so scorer-guided local backprop can pick gene classes on
-evidence rather than intuition.
-
-The **gradient error** is the proposal judged against the finite
-difference in the finite difference's own units. A descent step is
-`Δ = −lr · step · g`, so inverting it recovers the gradient the proposal
-implies (`proposalGrad`); `gradAbsError` is `|proposalGrad − fdGrad|`
-and `gradRelError` scales it by the larger of the two. A clamped or
-mis-scaled proposal shows up there, which is exactly what the diagnostic
-is asked to measure.
-
-Each sampled gene also costs a third MSE pass — the **proposal applied
-on its own** — so the artefact carries the ground truth beside the
-gradient: whether the move really lowered slice MSE (`improved`), and
-the first-order prediction `fdGrad · Δ` it is compared against
-(`predictedDeltaMse` vs `actualDeltaMse`). Run cost is
-`(2 + 3 × sampled genes)` passes over the slice — `+ε`, `−ε` and `+Δ`
-per gene — and the sample caps are what bounds it. Only a gene whose
-finite difference cleared the floor carries a gradient error, so an
-unmeasurable gene never lands in a distribution: each bucket reports
-`gradAbsErrorP50`, `gradRelErrorP50` and `gradRelErrorP90` over its
-scored genes alone.
-
-```mermaid
-flowchart LR
-    A[accumulate once] --> B[eligible genes]
-    B --> C[stratified sample<br/>seeded]
-    C --> D["per gene: +ε, −ε, +Δ"]
-    D --> E[label facets]
-    E --> F[gradient-check.json<br/>genes.jsonl]
-    E --> G[summary.txt<br/>best / worst]
-```
-
-| Facet | Buckets |
-| ----- | ------- |
-| `geneKind` | `bias`, `weight` |
-| `role` | `output`, `hidden` |
-| `class` | `hiddenBias`, `outputBias`, `hiddenWeight`, `outputWeight` |
-| `squash` | the neuron's squash name as exported |
-| `aggregate` | `aggregate` (`SquashType::is_aggregate()`), `ordinary` |
-| `depth` | longest hop count from an input — `0-1`, `2-3`, `4-7`, `8-15`, `16+` |
-| `fanIn` / `fanOut` | `0`, `1`, `2-3`, `4-7`, `8-15`, `16+` |
-| `activity` | `active`, `saturated`, `lowActivity`, `unobserved` |
-| `proposalMagnitude` | `<1e-6`, `1e-6..1e-4`, `1e-4..1e-2`, `>=1e-2`, `nonFinite` |
-
-A weight takes the facets of the neuron it **targets** — that is the
-unit whose saturation and local topology decide whether the weight's
-proposal is trustworthy. `activity` is read from the accumulate trace:
-
-- `saturated` — the mean activation sits at an end of the squash's own
-  range (within 2% of a bounded range, or `1e-3` of a one-sided one such
-  as ReLU's floor), **or** both extremes reached do; a TANH flipping
-  between −1 and +1 has a mean of zero and is still saturated.
-- `lowActivity` — the mean magnitude is below `1e-6`, or the activation
-  spread is (the spread test needs two or more records, since one record
-  has no spread to judge).
-- `unobserved` — the accumulate pass recorded no activation for the
-  neuron. A standard run traces every non-input neuron, so this is the
-  fail-safe rather than the common case.
-- `active` — none of the above.
-
-| Artefact | Contents |
-| -------- | -------- |
-| `gradient-check.json` | `schemaVersion`, `version`, `neatCoreBaseline`, `seed`, creature fingerprint, `byClass`, `byFacet`, `bestClasses`, `worstClasses` |
-| `genes.jsonl` | one row per probed gene: value, Δ, FD gradient, facets, gradient error, predicted vs actual ΔMSE |
-| `summary.txt` | the concise report an unattended run reads back — also printed to stderr |
-
-`bestClasses` / `worstClasses` rank `(facet, bucket)` pairs by sign
-agreement. Only buckets with at least `--facet-min-scored` scored genes
-are ranked, and a facet with a single bucket is skipped because it
-offers no contrast; ties break on relative gradient error then on name,
-so the ranking is stable. The two lists never overlap — `worstClasses`
-is the tail of the same ranking with everything already named in
-`bestClasses` removed, so a thin sample yields a short worst list rather
-than the same bucket reported as both. When the whole ranking fits in
-`bestClasses` the worst list is empty and `summary.txt` says the
-buckets are already listed above; when nothing clears the floor at all
-both lists are empty and it says that instead.
-
-The run is reproducible from `seed` alone: the same seed over the same
-creature, corpus and caps writes byte-identical artefacts.
-`schemaVersion` (now `3`: `neatCoreBaseline` keeps its shape but changes
-meaning under issue #153), `version`, `neatCoreBaseline` (the pinned
-neat-core release read from
-[`backpropagation/Cargo.toml`](./backpropagation/Cargo.toml)) and
-the creature fingerprint are what let two artefacts be compared across
-NEAT-AI-core / Backpropagation versions — read the schema first and
-refuse one you do not know.
-
-```bash
-CREATURE=~/src/GRQ-cluster/network.json \
-DATA_DIR=~/src/GRQ/.trainData-binary_116 \
-  ./scripts/run-gradient-diagnostics.sh
-```
-
-That is the documented command for the GRQ integration-testing
-workflow. Every target is an env var (`CREATURE`, `DATA_DIR`, `OUT`,
-`SEED`, `MAX_RECORDS`, `SAMPLE_BIASES`, `SAMPLE_WEIGHTS`,
-`FACET_MIN_SCORED`, `RANK_LIMIT`, `STEP_SCALE`, `LEARNING_RATE`,
-`FD_EPS`); the defaults are the same locked GRQ paths
-`scripts/run-production-win.sh` already carries, and no stock-market
-logic lives in this public library.
+Recurrent / re-entrant creatures are refused by `train` (CLI and C ABI)
+through the shared `creature_io::load_forward_only_creature` loader
+(issue #54).
 
 ### Output validation gate (issue #94)
 
 No trained creature leaves this crate uncertified. `train` validates the
-creature it finishes with, and `sweep` validates each candidate it
-writes, through `neat_core::creature_validate` — the shared definition of
+creature it finishes with through `neat_core::creature_validate` — the shared definition of
 a valid creature (NEAT-AI#3800). Nothing is re-implemented here.
 
 Backpropagation moves values rather than topology, so the failure it is
@@ -1287,43 +890,15 @@ Retiring the process spawn on the NEAT-AI side (`RustTrainDirBridge.ts`)
 is a follow-up in that repository; this crate only owns the library it
 `dlopen`s.
 
-## Production win protocol
+## Production win record
 
-Locked targets:
-
-| Item | Path | Shape |
-| ---- | ---- | ----- |
-| Creature | `~/src/GRQ-cluster/network.json` | 2511→1, 1605 neurons, 22011 synapses |
-| Corpus | `~/src/GRQ/.trainData-binary_116` | ~2.26M records, 10048 bytes/record |
-
-1. Slice the first *N* records of a real production `.bin` into `0.bin`
-   (`scripts/extract-bin-slice.sh`) so Rust and TypeScript read identical
-   bytes.
-2. `compare` on that slice; Deno `scripts/ts-compare.ts` on the same
-   slice; `diff` must report no field mismatches (abs `1e-9` / rel
-   `1e-6`).
-3. Accumulate on the **full** production directory (not one year file)
-   **without** `--outputs-only`, so blame through aggregate neurons can
-   move hidden genes. neat-core's backprop loop trains every aggregate
-   squash (`SquashType::is_aggregate()` — IF/MIN/MAX/MEAN) through the links
-   that carried each record: MIN/MAX the winning link, IF the taken branch,
-   MEAN every inward link (neat-core #929). A win is `rust_scorer` on all 2,262,277 records up by
-   more than `1e-6`. Saturated full-net applies overfit a slice and
-   **lower** the full-corpus score — treat slice MSE as a hint only.
-
-```bash
-./scripts/run-production-win.sh
-```
-
-Recorded result (see [`docs/production-win.json`](./docs/production-win.json)):
-
-- Parity on 256 records of `A-2007.bin`: forward MSE agrees; the 3
-  overlap neurons match at `1e-9`. Rust continues through IF/MIN/MAX
-  (TypeScript/WASM does not).
-- Full-corpus `rust_scorer` win: 11 hidden weights into IF/MINIMUM
-  plus one MAXIMUM bias, signed from a 2,262,277-record accumulate.
-  Score `0.347586415202` → `0.347614794359` (Δ `+2.84e-5`). Topology
-  and complexity penalty unchanged.
+[`docs/production-win.json`](./docs/production-win.json) keeps the recorded
+result on the GRQ production creature and corpus: forward MSE parity with the
+TypeScript trainer on 256 records of `A-2007.bin`, and a full-corpus
+`rust_scorer` win of Δ `+2.84e-5` (score `0.347586415202` →
+`0.347614794359`, 2,262,277 records). The `compare` / `diff` / `sweep`
+harness that produced it has since been removed; `train` with `--scorer` is
+how a new win is measured.
 
 ## Dependency updates
 

@@ -35,8 +35,8 @@ use std::path::{Path, PathBuf};
 /// Default apply step scale for a `train` run (#39).
 ///
 /// Every gene's proposal is computed as if the others stay put, so moving all
-/// of them the whole way at once overshoots on large creatures. `sweep`'s
-/// default grid tops out at 1% — the trainer starts there rather than 100×
+/// of them the whole way at once overshoots on large creatures. The measured
+/// step-scale grid topped out at 1% — the trainer starts there rather than 100×
 /// above it, and the backtracking line search shrinks further when needed.
 pub const DEFAULT_STEP_SCALE: f64 = 0.01;
 
