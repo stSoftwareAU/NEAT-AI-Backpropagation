@@ -525,6 +525,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Two `MEAN` unit tests moved off `MEAN` now that neat-core v0.44.0 dropped it
+  (core #982). `mean_output_propagates_blame_to_every_branch` is dropped,
+  because no creature can have a `MEAN` neuron any more. In
+  `aggregates_train_exactly_as_they_did_when_linearised_in_this_crate` the
+  `MEAN` neuron is now an `IDENTITY` neuron with the same activation, and the
+  expected signal was recorded again with the pre-#929 trainer, so it still
+  checks against the old trainer.
+
 - Backprop calls neat-core's `propagate_topological_loop_with_roles`
   (neat-core #929), which trains `IF` / `MINIMUM` / `MAXIMUM` / `MEAN`
   neurons through the links that carried each record. This crate no longer
