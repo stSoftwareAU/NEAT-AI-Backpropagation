@@ -78,7 +78,7 @@ const char *neat_backprop_version(void);
  *
  *   {"abiVersion":1,"version":"<crate>","capabilities":{"cost":{"version":1,
  *     "requestField":"cost","cliFlag":"--cost",
- *     "values":["MSE","MAE","RMSE","CostFX"]},"deadline":{"version":1,
+ *     "values":["MSE","MAE","RMSE"]},"deadline":{"version":1,
  *     "requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms",
  *     "unit":"epochMilliseconds","resultFile":"result.json"},
  *     "outputWeights":{"version":1,"requestField":"outputWeights",
@@ -136,7 +136,7 @@ const char *neat_backprop_capabilities(void);
  *     // epoch, a non-negative integer. Expired once the clock reads this value
  *     // or later, so 0 or 1 is already expired. null or omitted is unbounded.
  *     "deadlineEpochMs": null,
- *     "cost": "MSE",         // MSE | MAE | RMSE | CostFX (NEAT-AI #4241)
+ *     "cost": "MSE",         // MSE | MAE | RMSE (NEAT-AI #4241)
  *     // One positive, finite weight per creature output: each output's squared
  *     // error is multiplied by its weight, when judging and when training.
  *     // Needs cost MSE or RMSE and acceptance "mse". null is unweighted.

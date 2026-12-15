@@ -253,16 +253,11 @@ fn weights_that_do_not_fit_the_creature_are_refused() {
 
 #[test]
 fn weights_are_refused_with_a_cost_they_cannot_weight() {
-    for cost in ["MAE", "CostFX"] {
-        let err = refusal(|req| {
-            req["cost"] = json!(cost);
-            req["outputWeights"] = json!([1.0, 2.0]);
-        });
-        assert_eq!(
-            err,
-            format!("outputWeights apply only to cost MSE or RMSE, not {cost}")
-        );
-    }
+    let err = refusal(|req| {
+        req["cost"] = json!("MAE");
+        req["outputWeights"] = json!([1.0, 2.0]);
+    });
+    assert_eq!(err, "outputWeights apply only to cost MSE or RMSE, not MAE");
 }
 
 #[test]

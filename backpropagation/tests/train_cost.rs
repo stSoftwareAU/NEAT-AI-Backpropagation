@@ -1,12 +1,11 @@
 //! NEAT-AI #4241: the trainer measures its error with the caller's cost.
 //!
-//! GRQ trains with MSE, MAE, RMSE and CostFX. The cost picks the error that
+//! Callers train with MSE, MAE or RMSE. The cost picks the error that
 //! decides the baseline, every candidate and the best epoch; the gradient stays
 //! plain target − activation, as it was in the TypeScript trainer.
 
 use neat_ai_backpropagation::TrainCost;
 use neat_ai_backpropagation::ffi::{TRAIN_RESULT_FILE, TrainAbiResponse, train_from_json};
-use neat_core::cost_fx_record;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::Write;
@@ -20,22 +19,6 @@ const PASS_THROUGH: &str = r#"{
   "neurons":[{"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}],
   "synapses":[{"fromUUID":"input-0","toUUID":"o1","weight":1.0}]
 }"#;
-
-/// Five inputs passed straight through to five IDENTITY outputs: the shape
-/// CostFX expects (one output per horizon).
-fn five_horizon_pass_through() -> String {
-    let neurons: Vec<Value> = (0..5)
-        .map(|i| json!({"type":"output","uuid":format!("o{i}"),"bias":0.0,"squash":"IDENTITY"}))
-        .collect();
-    let synapses: Vec<Value> = (0..5)
-        .map(|i| json!({"fromUUID":format!("input-{i}"),"toUUID":format!("o{i}"),"weight":1.0}))
-        .collect();
-    json!({
-        "semanticVersion":"4.0.0","forwardOnly":true,"input":5,"output":5,
-        "neurons":neurons,"synapses":synapses
-    })
-    .to_string()
-}
 
 /// A corpus of records, each written as its inputs followed by its targets.
 fn corpus(records: &[&[f32]]) -> (TempDir, PathBuf) {
@@ -97,36 +80,6 @@ fn each_cost_measures_the_same_records_its_own_way() {
     }
 }
 
-/// CostFX on a five-horizon creature measures exactly GRQ's per-record cost.
-#[test]
-fn cost_fx_measures_the_baseline_with_grqs_cost() {
-    let inputs = [0.10f32, 0.20, 0.15, 0.30, 0.25];
-    let targets = [0.12f32, 0.18, 0.20, 0.25, 0.30];
-    let record: Vec<f32> = inputs.iter().chain(&targets).copied().collect();
-    let (dir, data) = corpus(&[&record]);
-    let out_dir = dir.path().join("out");
-    let mut req = measure_only(&five_horizon_pass_through(), &data, &out_dir, 1);
-    req["cost"] = json!("CostFX");
-
-    let response = train(&req).expect("CostFX run");
-    assert_eq!(response.cost, TrainCost::CostFx);
-    let expected = cost_fx_record(&targets, &inputs);
-    assert!(expected > 0.0, "the fixture must have a non-zero cost");
-    let baseline = response.baseline_mse.expect("a full measure");
-    assert!(
-        (baseline - expected).abs() <= 1e-12 * expected.abs().max(1.0),
-        "baseline {baseline}, GRQ's CostFX {expected}"
-    );
-
-    let journal = fs::read_to_string(&response.journal_path).unwrap();
-    let header: Value = serde_json::from_str(journal.lines().next().unwrap()).unwrap();
-    assert_eq!(
-        header["cost"],
-        json!("CostFX"),
-        "the journal records the cost"
-    );
-}
-
 /// A cost that is not MSE still trains: an accepted epoch lowers that cost.
 #[test]
 fn mae_training_lowers_the_mae() {
@@ -145,22 +98,6 @@ fn mae_training_lowers_the_mae() {
     assert!(
         best < baseline,
         "best MAE {best} did not fall below {baseline}"
-    );
-}
-
-/// CostFX needs one output per horizon; any other width fails loud rather
-/// than training on a cost that does not fit the creature.
-#[test]
-fn cost_fx_refuses_a_creature_without_five_outputs() {
-    let (dir, data) = corpus(&[&[1.0, 2.0]]);
-    let out_dir = dir.path().join("out");
-    let mut req = measure_only(PASS_THROUGH, &data, &out_dir, 1);
-    req["cost"] = json!("CostFX");
-
-    let err = train(&req).expect_err("a one-output creature must be refused");
-    assert!(
-        err.contains("CostFX expects 5 outputs") && err.contains("got 1"),
-        "unexpected error: {err}"
     );
 }
 
@@ -186,7 +123,8 @@ fn scorer_acceptance_refuses_a_cost_other_than_mse() {
 fn an_unknown_cost_is_refused() {
     let (dir, data) = corpus(&[&[1.0, 2.0]]);
     let out_dir = dir.path().join("out");
-    for name in ["HINGE", "mae", "CostFx"] {
+    // CostFX was a cost here until GRQ moved FX to a weighted MSE.
+    for name in ["HINGE", "mae", "CostFX"] {
         let mut req = measure_only(PASS_THROUGH, &data, &out_dir, 1);
         req["cost"] = json!(name);
         let err = train(&req).expect_err("an unknown cost must be refused");

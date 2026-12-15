@@ -248,7 +248,7 @@ fn sampled_mse(
 ///
 /// # Errors
 /// The selection scores no records, or the measure cannot measure this
-/// creature (CostFX needs five outputs; weights need one per output).
+/// creature (weights need one per output).
 pub fn compute_error_selected(
     measure: TrainMeasure<'_>,
     creature: &CreatureExport,
