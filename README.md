@@ -1146,7 +1146,7 @@ code in CI.
 
 ```mermaid
 flowchart LR
-    A[PR to Develop] --> B["setup-node<br/>lts/*"]
+    A[PR to Develop] --> B["setup-node<br/>26.15.1"]
     B --> C["npm install -g<br/>markdownlint-cli2@0.23.2"]
     C --> D["markdownlint-cli2<br/>globs + rules from<br/>.markdownlint-cli2.yaml"]
     D --> E["violation → job fails"]
