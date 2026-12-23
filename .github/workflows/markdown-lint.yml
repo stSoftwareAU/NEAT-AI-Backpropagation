@@ -19,8 +19,9 @@
 # is pinned to an exact version and every third-party action to a commit SHA:
 # a hijacked release must not be able to run unreviewed code in CI. The action
 # itself is pinned to a core commit SHA, because the organisation requires
-# every action to be pinned to a full commit SHA; moving the family lint
-# forward means moving this SHA.
+# every action to be pinned to a full commit SHA. The pin's trailing comment
+# names the core release that SHA is, so Dependabot moves both to each new
+# core release (NEAT-AI-core#1081).
 #
 # The lint gates the pull request only. A `push:` trigger on `Develop` would
 # re-run, after the merge, the very run that already gated the pull request —
@@ -58,5 +59,7 @@ jobs:
       # it checks out without persisted credentials, sets up an exact patched
       # Node and runs the pinned markdownlint-cli2, reporting, never fixing.
       # It is pinned to a core commit because the organisation requires
-      # SHA-pinned actions; moving the lint forward means moving this SHA.
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
+      # SHA-pinned actions. The trailing comment names the core release that
+      # SHA is, so Dependabot moves both to each new core release
+      # (NEAT-AI-core#1081).
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # v0.47.15

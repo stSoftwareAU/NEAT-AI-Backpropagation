@@ -129,7 +129,7 @@ jobs:
   markdownlint:
     runs-on: ubuntu-latest
     steps:
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # v0.47.15
 YAML
 )
 expect_exit "accepts NEAT-AI-core's shared lint action at a commit SHA" 0 "$core_action"
