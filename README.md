@@ -1138,8 +1138,10 @@ hand-written README, CHANGELOG and audit note drifted on its own.
 [`markdownlint-cli2`](https://github.com/DavidAnson/markdownlint-cli2) against
 that config on every pull request, and a violation blocks the merge. The job
 calls NEAT-AI-core's shared Markdown lint action (NEAT-AI-core#1079), pinned
-to a core commit SHA like every other action; moving the lint forward means
-moving that SHA.
+to a core commit SHA like every other action, with the core release that SHA
+is in a trailing comment, so Dependabot
+([`.github/dependabot.yml`](./.github/dependabot.yml)) moves both to each new
+core release (NEAT-AI-core#1081).
 
 The job reports; it never rewrites. `--fix` would edit the runner's throwaway
 checkout and exit 0, merging the violation unfixed while the job read green.
