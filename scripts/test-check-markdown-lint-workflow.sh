@@ -114,6 +114,84 @@ YAML
 )
 expect_exit "accepts a version-pinned npx invocation" 0 "$npx_variant"
 
+# NEAT-AI-core's shared lint action (NEAT-AI-core#1079) is a lint when it is
+# called at a 40-character commit SHA. Any SHA passes, so a bump of the pin
+# does not break this test.
+core_action=$(write_workflow core-action <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23
+YAML
+)
+expect_exit "accepts NEAT-AI-core's shared lint action at a commit SHA" 0 "$core_action"
+
+# Core's action gets no exemption from the SHA pin: at `@Develop` it is
+# unpinned like any other action.
+core_action_develop=$(write_workflow core-action-develop <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop
+YAML
+)
+expect_exit "rejects NEAT-AI-core's lint action at @Develop" 1 \
+  "$core_action_develop" "markdown-lint@Develop' is not pinned"
+
+# Nor on any other movable ref.
+core_action_other_ref=$(write_workflow core-action-other-ref <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main
+YAML
+)
+expect_exit "rejects NEAT-AI-core's lint action on a branch ref" 1 \
+  "$core_action_other_ref" "markdown-lint@main"
+
+# Another core action, even SHA-pinned, does not count as the lint.
+core_other_action=$(write_workflow core-other-action <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/other@ed07dd6049a9a8a080e7cbf712a879c1082f6478
+YAML
+)
+expect_exit "rejects another NEAT-AI-core action as the lint" 1 \
+  "$core_other_action" "no markdownlint-cli2 lint"
+
 expect_exit "reports a missing workflow with exit 2" 2 \
   "$WORK_DIR/does-not-exist.yml" "not found"
 

@@ -1136,7 +1136,10 @@ the README rewrite, but nothing in CI read it: the structural rules it keeps on
 hand-written README, CHANGELOG and audit note drifted on its own.
 [`markdown-lint.yml`](./.github/workflows/markdown-lint.yml) runs
 [`markdownlint-cli2`](https://github.com/DavidAnson/markdownlint-cli2) against
-that config on every pull request, and a violation blocks the merge.
+that config on every pull request, and a violation blocks the merge. The job
+calls NEAT-AI-core's shared Markdown lint action (NEAT-AI-core#1079), pinned
+to a core commit SHA like every other action; moving the lint forward means
+moving that SHA.
 
 The job reports; it never rewrites. `--fix` would edit the runner's throwaway
 checkout and exit 0, merging the violation unfixed while the job read green.
@@ -1147,7 +1150,7 @@ code in CI.
 ```mermaid
 flowchart LR
     A[PR to Develop] --> B["setup-node<br/>26.15.1"]
-    B --> C["npm install -g<br/>markdownlint-cli2@0.23.2"]
+    B --> C["npm install -g<br/>markdownlint-cli2@0.23.3"]
     C --> D["markdownlint-cli2<br/>globs + rules from<br/>.markdownlint-cli2.yaml"]
     D --> E["violation → job fails"]
 ```
@@ -1155,7 +1158,7 @@ flowchart LR
 `scripts/check-markdown-lint-workflow.sh` gates that policy in `quality.sh` and
 CI: it fails if the workflow is missing, does not run on pull requests to
 `Develop`, never invokes a lint (a step merely *named* for one, or an install
-with no invocation), rewrites instead of reporting (`--fix`, the action's
+with no invocation; core's shared action counts only at a commit SHA), rewrites instead of reporting (`--fix`, the action's
 `fix: true`), neuters the verdict (`|| true`, `continue-on-error: true`), runs
 the CLI outside strict bash, or pulls the action or the linter from an unpinned
 source.
