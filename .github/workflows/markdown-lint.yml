@@ -11,9 +11,15 @@
 # read green — so the run is plain `markdownlint-cli2`, and its non-zero exit
 # is the verdict.
 #
-# markdownlint-cli2 is pinned to an exact version for the same reason the
-# actions are pinned to commit SHAs: a hijacked release must not be able to run
-# unreviewed code in CI.
+# The checkout, the Node pin and the markdownlint-cli2 install live in
+# NEAT-AI-core's composite action `.github/actions/markdown-lint`, which every
+# NEAT-AI repository calls from its own job (NEAT-AI-core#1079), so the job key
+# and its required status check stay this repository's and the globs and rules
+# still come from `.markdownlint-cli2.yaml`. Inside the action markdownlint-cli2
+# is pinned to an exact version and every third-party action to a commit SHA:
+# a hijacked release must not be able to run unreviewed code in CI. The action
+# itself is followed at `@Develop` so that a bump is one change in core; core's
+# Develop is protected by review.
 #
 # The lint gates the pull request only. A `push:` trigger on `Develop` would
 # re-run, after the merge, the very run that already gated the pull request —
@@ -47,20 +53,6 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          persist-credentials: false
-
-      - name: Install Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
-        with:
-          node-version: "lts/*"
-
-      - name: Lint Markdown
-        run: |
-          set -euo pipefail
-          # Globs and rule overrides come from .markdownlint-cli2.yaml at the
-          # repository root; a violation exits non-zero and blocks the merge.
-          npm install --global markdownlint-cli2@0.23.2
-          markdownlint-cli2
+      # Checks out without persisted credentials, sets up an exact patched
+      # Node and runs the pinned markdownlint-cli2, reporting, never fixing.
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop

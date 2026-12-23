@@ -525,6 +525,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `markdown-lint.yml` calls NEAT-AI-core's shared Markdown lint action
+  (NEAT-AI-core#1079): the `markdownlint` job keeps its name, triggers and
+  draft gate, and its own checkout, Node setup and markdownlint-cli2 install
+  become `stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop`,
+  which runs markdownlint-cli2 0.23.3 (was 0.23.2) on Node 26.15.1 against
+  this repository's `.markdownlint-cli2.yaml`.
+  `scripts/check-markdown-lint-workflow.sh` counts that exact reference as the
+  lint and as the one action allowed at `@Develop` instead of a commit SHA;
+  core's action on another ref, or another core action, is still refused.
+
 - Two `MEAN` unit tests moved off `MEAN` now that neat-core v0.44.0 dropped it
   (core #982). `mean_output_propagates_blame_to_every_branch` is dropped,
   because no creature can have a `MEAN` neuron any more. In

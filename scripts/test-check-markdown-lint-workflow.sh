@@ -114,6 +114,67 @@ YAML
 )
 expect_exit "accepts a version-pinned npx invocation" 0 "$npx_variant"
 
+# NEAT-AI-core's shared lint action (NEAT-AI-core#1079) is a lint, and the one
+# action allowed at `@Develop` instead of a commit SHA.
+core_action=$(write_workflow core-action <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop
+YAML
+)
+expect_exit "accepts NEAT-AI-core's shared lint action at @Develop" 0 "$core_action"
+
+# The exemption is that exact reference: core's action on another movable ref
+# is unpinned like any other action.
+core_action_other_ref=$(write_workflow core-action-other-ref <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@main
+YAML
+)
+expect_exit "rejects NEAT-AI-core's lint action on a ref other than Develop" 1 \
+  "$core_action_other_ref" "markdown-lint@main"
+
+# Another core action at `@Develop` neither counts as the lint nor is exempt
+# from the SHA pin.
+core_other_action=$(write_workflow core-other-action <<'YAML'
+name: Markdown Lint
+on:
+  pull_request:
+    branches:
+      - Develop
+permissions:
+  contents: read
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/other@Develop
+YAML
+)
+expect_exit "rejects another NEAT-AI-core action at @Develop" 1 \
+  "$core_other_action" "no markdownlint-cli2 lint"
+expect_exit "keeps another NEAT-AI-core action at @Develop under the SHA pin" 1 \
+  "$core_other_action" "other@Develop' is not pinned"
+
 expect_exit "reports a missing workflow with exit 2" 2 \
   "$WORK_DIR/does-not-exist.yml" "not found"
 

@@ -18,6 +18,12 @@
 #      be reported as a clean lint.
 #   6. Pin its supply chain: third-party actions on a 40-character commit SHA,
 #      and any npm/npx install of markdownlint-cli2 on an exact version.
+#
+# NEAT-AI-core's shared Markdown lint action (NEAT-AI-core#1079) counts as a
+# lint for rule 2, and is the one action allowed at `@Develop` rather than a
+# SHA under rule 6: it runs plain `markdownlint-cli2` with an exact version and
+# SHA-pinned actions inside, and following core's review-protected Develop
+# makes a bump one change in core. Only that exact reference is exempt.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +59,15 @@ fail() {
 
 UNCOMMENTED="$(grep -vE '^[[:space:]]*#' "$WORKFLOW" || true)"
 
+CORE_LINT_ACTION='stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop'
+# `uses:` references, trailing comments and whitespace stripped.
+USES_REFERENCES="$(grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$WORKFLOW" |
+  sed -E 's/^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)"
+CORE_LINT_CALLED=0
+if grep -qxF "$CORE_LINT_ACTION" <<<"$USES_REFERENCES"; then
+  CORE_LINT_CALLED=1
+fi
+
 # Every mention of the linter, split into the lines that install it and the
 # lines that run it. A step *named* "Markdown Lint" that echoes a message is
 # prose, and an install on its own lints nothing — so `name:` labels are
@@ -83,6 +98,8 @@ fi
 # 2. A lint really runs.
 if [[ -n "$LINT_LINES" ]]; then
   ok "a markdownlint-cli2 lint is invoked (action or CLI)"
+elif [[ "$CORE_LINT_CALLED" -eq 1 ]]; then
+  ok "NEAT-AI-core's shared markdownlint-cli2 action is invoked"
 else
   fail "no markdownlint-cli2 lint is invoked — the job would report green without reading the markdown"
 fi
@@ -119,12 +136,14 @@ while IFS= read -r reference; do
   case "$reference" in
     ./*) continue ;; # local composite action, versioned by this repository
   esac
+  if [[ "$reference" == "$CORE_LINT_ACTION" ]]; then
+    continue # core's shared lint, followed at its review-protected Develop
+  fi
   if [[ ! "$reference" =~ @[0-9a-f]{40}$ ]]; then
     fail "action '$reference' is not pinned to a 40-character commit SHA"
     unpinned=$((unpinned + 1))
   fi
-done < <(grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$WORKFLOW" |
-  sed -E 's/^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*$//')
+done <<<"$USES_REFERENCES"
 if [[ "$unpinned" -eq 0 ]]; then
   ok "every third-party action is pinned to a commit SHA"
 fi
