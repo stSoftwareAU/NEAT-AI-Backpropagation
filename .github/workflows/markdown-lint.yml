@@ -18,8 +18,9 @@
 # still come from `.markdownlint-cli2.yaml`. Inside the action markdownlint-cli2
 # is pinned to an exact version and every third-party action to a commit SHA:
 # a hijacked release must not be able to run unreviewed code in CI. The action
-# itself is followed at `@Develop` so that a bump is one change in core; core's
-# Develop is protected by review.
+# itself is pinned to a core commit SHA, because the organisation requires
+# every action to be pinned to a full commit SHA; moving the family lint
+# forward means moving this SHA.
 #
 # The lint gates the pull request only. A `push:` trigger on `Develop` would
 # re-run, after the merge, the very run that already gated the pull request —
@@ -53,9 +54,9 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      # Checks out without persisted credentials, sets up an exact patched
+      # The family's one Markdown lint lives in NEAT-AI-core (NEAT-AI-core#1079):
+      # it checks out without persisted credentials, sets up an exact patched
       # Node and runs the pinned markdownlint-cli2, reporting, never fixing.
-      # Semgrep's mutable-action-tag rule asks for a commit SHA; this one
-      # reference follows core's review-protected Develop by design
-      # (NEAT-AI-core#1079), so the rule is suppressed on this line only.
-      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+      # It is pinned to a core commit because the organisation requires
+      # SHA-pinned actions; moving the lint forward means moving this SHA.
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@ed07dd6049a9a8a080e7cbf712a879c1082f6478  # NEAT-AI-core Develop 2026-12-23

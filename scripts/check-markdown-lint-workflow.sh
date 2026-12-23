@@ -20,10 +20,9 @@
 #      and any npm/npx install of markdownlint-cli2 on an exact version.
 #
 # NEAT-AI-core's shared Markdown lint action (NEAT-AI-core#1079) counts as a
-# lint for rule 2, and is the one action allowed at `@Develop` rather than a
-# SHA under rule 6: it runs plain `markdownlint-cli2` with an exact version and
-# SHA-pinned actions inside, and following core's review-protected Develop
-# makes a bump one change in core. Only that exact reference is exempt.
+# lint for rule 2 when it is called at a 40-character commit SHA: it runs plain
+# `markdownlint-cli2` with an exact version and SHA-pinned actions inside. It
+# gets no exemption from rule 6, so any other ref of it is refused there.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,12 +58,12 @@ fail() {
 
 UNCOMMENTED="$(grep -vE '^[[:space:]]*#' "$WORKFLOW" || true)"
 
-CORE_LINT_ACTION='stSoftwareAU/NEAT-AI-core/.github/actions/markdown-lint@Develop'
+CORE_LINT_ACTION_RE='^stSoftwareAU/NEAT-AI-core/\.github/actions/markdown-lint@[0-9a-f]{40}$'
 # `uses:` references, trailing comments and whitespace stripped.
 USES_REFERENCES="$(grep -E '^[[:space:]]*(-[[:space:]]*)?uses:' "$WORKFLOW" |
   sed -E 's/^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*$//' || true)"
 CORE_LINT_CALLED=0
-if grep -qxF "$CORE_LINT_ACTION" <<<"$USES_REFERENCES"; then
+if grep -qE "$CORE_LINT_ACTION_RE" <<<"$USES_REFERENCES"; then
   CORE_LINT_CALLED=1
 fi
 
@@ -136,9 +135,6 @@ while IFS= read -r reference; do
   case "$reference" in
     ./*) continue ;; # local composite action, versioned by this repository
   esac
-  if [[ "$reference" == "$CORE_LINT_ACTION" ]]; then
-    continue # core's shared lint, followed at its review-protected Develop
-  fi
   if [[ ! "$reference" =~ @[0-9a-f]{40}$ ]]; then
     fail "action '$reference' is not pinned to a 40-character commit SHA"
     unpinned=$((unpinned + 1))
