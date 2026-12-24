@@ -2,6 +2,7 @@
 //! recurrent creature with the same error.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::creature_io::load_forward_only_creature;
 use neat_ai_backpropagation::train::{AcceptanceMode, TrainCreature, TrainRequest, run_train};
@@ -68,6 +69,7 @@ fn train_rejects_a_recurrent_creature() {
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: &dir.path().join("out"),
         scorer: None,
         apply: ApplyOptions::default(),

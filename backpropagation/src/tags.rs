@@ -13,9 +13,13 @@
 //! uuid lets the consumer derive it from the content it actually received.
 
 use crate::creature_io::ObservationWidth;
+use crate::variational::record::VARIATIONAL_TAG;
 use neat_core::CreatureExport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Variational provenance entries kept on a creature.
+const VARIATIONAL_HISTORY: usize = 16;
 
 /// One creature tag (NEAT-AI / `@stsoftware/tags` shape).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +75,21 @@ impl CreatureMeta {
                 value,
             });
         }
+    }
+
+    /// Prepend a variational run's provenance, keeping inherited entries (the
+    /// newest 16 in all).
+    pub fn record_variational_run(&mut self, entry: &str) {
+        let inherited = self
+            .tags
+            .iter()
+            .find(|t| t.name == VARIATIONAL_TAG)
+            .map(|t| t.value.clone());
+        let history: Vec<&str> = std::iter::once(entry)
+            .chain(inherited.iter().flat_map(|v| v.split(" | ")))
+            .take(VARIATIONAL_HISTORY)
+            .collect();
+        self.upsert(VARIATIONAL_TAG, history.join(" | "));
     }
 
     /// Update score/error and stamp a run-level backpropagation summary.
@@ -258,6 +277,24 @@ mod tests {
         // that is an *input* to the creature hash — and must survive.
         assert_eq!(value["neurons"][0]["uuid"], "o1");
         assert_eq!(value["tags"][0]["name"], "name");
+    }
+
+    #[test]
+    fn variational_provenance_is_prepended_preserved_and_bounded() {
+        let mut meta = CreatureMeta::from_creature_json(TINY_TAGGED);
+        let others = meta.tags.clone();
+        meta.record_variational_run("run-0");
+        meta.record_variational_run("run-1");
+        let value = |m: &CreatureMeta| m.tags.last().unwrap().value.clone();
+        assert_eq!(value(&meta), "run-1 | run-0");
+        for i in 2..20 {
+            meta.record_variational_run(&format!("run-{i}"));
+        }
+        let text = value(&meta);
+        let entries: Vec<&str> = text.split(" | ").collect();
+        assert_eq!(entries.len(), 16);
+        assert_eq!((entries[0], entries[15]), ("run-19", "run-4"));
+        assert_eq!(meta.tags[..others.len()], others[..]);
     }
 
     #[test]

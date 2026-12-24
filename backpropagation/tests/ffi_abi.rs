@@ -84,6 +84,7 @@ fn request(creature: &str, data: &Path, out_dir: &Path) -> Value {
         "epochs": 1,
         "maxRecords": 1,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
     })
 }
 

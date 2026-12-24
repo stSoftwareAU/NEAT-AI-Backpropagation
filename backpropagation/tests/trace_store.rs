@@ -13,6 +13,7 @@
 //!   every gene and per-gene `trace` state.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::trace::{NeuronTraceState, SynapseTraceState};
 use neat_ai_backpropagation::trust_region::TrustRegion;
 use neat_ai_backpropagation::{
@@ -77,6 +78,7 @@ fn train(
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: out,
         scorer: None,
         apply: ApplyOptions::default(),

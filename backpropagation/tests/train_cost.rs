@@ -44,6 +44,7 @@ fn measure_only(creature: &str, data: &Path, out_dir: &Path, records: u64) -> Va
         "maxRecords": records,
         "disableRandomSamples": true,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
     })
 }
 
@@ -153,6 +154,8 @@ fn the_cli_trains_with_the_cost_it_is_given() {
             "7",
             "--cost",
             "RMSE",
+            "--variational-mode",
+            "ordinary",
             "--output-dir",
         ])
         .arg(&out_dir)

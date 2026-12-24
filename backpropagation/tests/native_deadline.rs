@@ -272,6 +272,8 @@ fn train_args(creature: &Path, data: &Path, out: &Path, flags: &[&str]) -> Vec<S
         data.display().to_string(),
         "--seed".to_string(),
         "7".to_string(),
+        "--variational-mode".to_string(),
+        "ordinary".to_string(),
         "--output-dir".to_string(),
         out.display().to_string(),
     ];
@@ -316,6 +318,7 @@ fn small_request(data: &Path, out: &Path) -> Value {
         "outputDir": out,
         "epochs": 2,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
     })
 }
 
@@ -434,6 +437,7 @@ fn ffi_deadline_stops_a_productive_first_epoch_mid_epoch() {
         "stepScale": 0.01,
         "maxBacktracks": 0,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
         "deadlineEpochMs": deadline,
     });
     let (status, payload, elapsed) = call_train_bounded(request.to_string());
@@ -692,6 +696,7 @@ fn cdylib_deadline_stops_a_productive_first_epoch_mid_epoch() {
         "stepScale": 0.01,
         "maxBacktracks": 0,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
         "deadlineEpochMs": deadline,
     });
     let (status, payload, abi_version, elapsed) =
@@ -725,6 +730,7 @@ fn the_productive_fixture_outlasts_the_deadline_and_the_grace_window() {
         "stepScale": 0.01,
         "maxBacktracks": 0,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
     });
     let started = Instant::now();
     let response = train_ok(&request);
@@ -776,7 +782,8 @@ fn ffi_reports_actual_epochs_after_rejection() {
     let data = rejected_epoch_corpus();
     let out = tempdir().unwrap();
     let request = json!({"creatureJson": CHAIN3, "trainingData": data.path(),
-        "outputDir": out.path(), "epochs": 5, "maxRecords": 1, "seed": 1});
+        "outputDir": out.path(), "epochs": 5, "maxRecords": 1, "seed": 1,
+        "variational": {"mode": "ordinary"}});
     assert_rejected_epoch_count(&train_ok(&request), out.path());
 }
 

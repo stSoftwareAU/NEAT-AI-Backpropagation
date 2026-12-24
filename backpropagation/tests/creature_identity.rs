@@ -85,6 +85,7 @@ fn train_tagged_chain(data: &Path, out_dir: &Path) -> TrainAbiResponse {
         "epochs": 4,
         "maxRecords": 1,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
         "learningRate": 0.5,
     });
     let (status, payload) = call_train(&request.to_string());

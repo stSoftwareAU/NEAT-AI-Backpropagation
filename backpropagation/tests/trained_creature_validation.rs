@@ -7,6 +7,7 @@
 //! anything when it fires.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, TrainCreature, TrainRequest, TrainResult, run_train,
@@ -78,6 +79,7 @@ fn train(
         max_records: None,
         seed: 1,
         disable_random_samples: true,
+        variational: VariationalOptions::ordinary(),
         output_dir: out,
         scorer: None,
         apply: ApplyOptions::default(),

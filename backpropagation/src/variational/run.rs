@@ -1,0 +1,998 @@
+//! The variational epoch: stream the selection once, sample weights per
+//! minibatch, take Adam steps on the posterior, and propose a mean-weight clone.
+
+use crate::cost::{TrainCost, TrainMeasure};
+use crate::deadline::Deadline;
+use crate::sampling::{RecordCursor, RecordSelection};
+use crate::trust_region::output_uuids;
+use crate::variational::gradient::PathwiseGradient;
+use crate::variational::posterior::{Adam, GaussianPosterior, standard_normal};
+use crate::variational::settings::{NOISE_SALT, SUBSET_SALT};
+use neat_core::{
+    CompiledNetwork, CreatureExport, NEURON_TYPE_CONSTANT, SquashType, SynapseType,
+    TrainingDataConfig, TrainingRecord, compile_creature,
+};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Mean learning rate as a multiple of the initial posterior scale.
+pub const MEAN_STEP: f64 = 0.25;
+/// Learning rate of `rho`.
+pub const RHO_STEP: f64 = 0.05;
+/// Smallest minibatch.
+pub const MIN_MINIBATCH: u64 = 8;
+/// Most optimiser steps in one epoch.
+pub const MAX_STEPS_PER_EPOCH: u64 = 64;
+/// Separates the diagnostic noise stream from the training one.
+const PREDICTIVE_SALT: u64 = 0xD6E8_FEB8_6659_FD93;
+
+/// What a variational (or jitter) run should do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VariationalPlan {
+    /// Random jitter of the means instead of gradient training.
+    pub jitter_only: bool,
+    /// Fraction of eligible weights to train.
+    pub trainable_fraction: f64,
+    /// Cap on trainable weights.
+    pub max_weights: usize,
+    /// Prior standard deviation.
+    pub prior_scale: f64,
+    /// Initial posterior standard deviation.
+    pub posterior_scale: f64,
+    /// KL strength.
+    pub kl_strength: f64,
+    /// Monte Carlo samples per minibatch.
+    pub samples: u32,
+    /// Experiment seed.
+    pub seed: u64,
+    /// Only weights into output neurons.
+    pub outputs_only: bool,
+    /// Only weights not into output neurons.
+    pub hidden_only: bool,
+}
+
+/// Which weights a run may move. The exclusion counts are disjoint.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Coverage {
+    /// Synapses in the creature.
+    pub total_weights: usize,
+    /// Synapses that could be trained.
+    pub eligible_weights: usize,
+    /// Synapses this run trains.
+    pub trainable_weights: usize,
+    /// `trainable / eligible`.
+    pub coverage: f64,
+    /// Whether `max_weights` cut the requested fraction.
+    pub limited_by_max_weights: bool,
+    /// Excluded as frozen.
+    pub frozen_weights: usize,
+    /// Excluded by the outputs-only / hidden-only scope.
+    pub out_of_scope_weights: usize,
+    /// Excluded as unsupported: `IF` condition links, and links into
+    /// `Step`/`Bipolar` or constant neurons.
+    pub unsupported_weights: usize,
+    /// Biases, none of which are trained.
+    pub biases_held: usize,
+}
+
+/// What a run consumed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunUsage {
+    /// Backward passes: records × samples.
+    pub gradient_passes: u64,
+    /// Adam steps taken, including ones later rolled back.
+    pub optimiser_steps: u64,
+    /// Epochs undone for a non-finite value.
+    pub non_finite_rollbacks: u64,
+    /// Proposals undone because they were rejected, or left unjudged by a
+    /// deadline.
+    pub rejected_rollbacks: u64,
+    /// Bytes of posterior and optimiser state (the epoch snapshot doubles it).
+    pub posterior_bytes: u64,
+}
+
+/// One epoch's proposal.
+#[derive(Debug, Clone)]
+pub struct EpochProposal {
+    /// The incumbent with the trainable weights set to the posterior means.
+    pub candidate: CreatureExport,
+    /// Records behind the completed optimiser steps.
+    pub records: u64,
+    /// Whether the deadline cut the epoch short.
+    pub partial: bool,
+    /// Mean sampled-weight MSE over those records (NaN under jitter, which
+    /// measures no loss).
+    pub sampled_loss: f64,
+    /// Total `KL(q ‖ p)` after the epoch.
+    pub kl: f64,
+}
+
+/// The outcome of one epoch.
+#[derive(Debug, Clone)]
+pub enum VariationalEpoch {
+    /// A candidate to judge; follow with [`VariationalRun::settle`].
+    Proposed(Box<EpochProposal>),
+    /// The deadline expired before any optimiser step.
+    Expired,
+    /// A non-finite value appeared; the posterior was restored.
+    NonFinite,
+}
+
+/// Posterior predictive diagnostics over a record selection.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictiveReport {
+    /// Records scored.
+    pub records: u64,
+    /// Posterior draws.
+    pub samples: u32,
+    /// MSE of the prediction averaged over the draws.
+    pub posterior_predictive_mse: f64,
+    /// MSE of the mean-weight network.
+    pub mean_weight_mse: f64,
+    /// Root mean variance of the outputs across draws.
+    pub predictive_std: f64,
+}
+
+/// Posterior and optimiser state: what a rollback restores.
+#[derive(Debug, Clone)]
+struct State {
+    posterior: GaussianPosterior,
+    adam_mean: Adam,
+    adam_rho: Adam,
+}
+
+/// The sampled networks and gradient sums of one minibatch.
+struct Minibatch {
+    eps: Vec<Vec<f64>>,
+    weights: Vec<Vec<f64>>,
+    networks: Vec<CompiledNetwork>,
+    grads: Vec<Vec<f64>>,
+    loss_sum: f64,
+    records: u64,
+}
+
+/// Where an epoch's record stream ended.
+enum Pass {
+    Done {
+        records: u64,
+        loss: f64,
+        partial: bool,
+    },
+    Expired,
+    NonFinite,
+}
+
+/// A variational experiment over one creature.
+#[derive(Debug, Clone)]
+pub struct VariationalRun {
+    plan: VariationalPlan,
+    trainable: Vec<usize>,
+    state: State,
+    snapshot: Option<State>,
+    gradient: PathwiseGradient,
+    coverage: Coverage,
+    usage: RunUsage,
+    noise_variance: Option<f64>,
+    records: u64,
+    step_factor: f64,
+    noise: StdRng,
+}
+
+impl VariationalRun {
+    /// Choose the trainable weights and start the posterior at the creature.
+    ///
+    /// # Errors
+    /// An unusable creature, or no eligible weights.
+    pub fn new(creature: &CreatureExport, plan: &VariationalPlan) -> Result<Self, String> {
+        let gradient = PathwiseGradient::new(creature)?;
+        let layout = gradient.layout();
+        let outputs = output_uuids(creature);
+        let mut coverage = Coverage {
+            total_weights: creature.synapses.len(),
+            biases_held: creature.neurons.len(),
+            ..Coverage::default()
+        };
+        let mut eligible = Vec::new();
+        for (i, synapse) in creature.synapses.iter().enumerate() {
+            let target = &layout.neuron_templates[layout.synapse_templates[i].to as usize];
+            let squash = SquashType::from(target.squash_type);
+            let into_output = outputs.contains(synapse.to_uuid.as_str());
+            if synapse.is_frozen() {
+                coverage.frozen_weights += 1;
+            } else if (plan.outputs_only && !into_output) || (plan.hidden_only && into_output) {
+                coverage.out_of_scope_weights += 1;
+            } else if target.neuron_type == NEURON_TYPE_CONSTANT
+                || matches!(squash, SquashType::Step | SquashType::Bipolar)
+                || (squash == SquashType::If && layout.synapse_roles[i] == SynapseType::Condition)
+            {
+                coverage.unsupported_weights += 1;
+            } else {
+                eligible.push(i);
+            }
+        }
+        coverage.eligible_weights = eligible.len();
+        if eligible.is_empty() {
+            return Err(format!(
+                "variational: no eligible weights (frozen {}, out of scope {}, unsupported {})",
+                coverage.frozen_weights,
+                coverage.out_of_scope_weights,
+                coverage.unsupported_weights
+            ));
+        }
+        // The slack stops e.g. 0.1 × 30 rounding up to 4.
+        let wanted = (plan.trainable_fraction * eligible.len() as f64 - 1e-9)
+            .ceil()
+            .max(1.0) as usize;
+        let count = wanted.min(plan.max_weights.max(1)).min(eligible.len());
+        coverage.limited_by_max_weights = wanted > plan.max_weights;
+        coverage.trainable_weights = count;
+        coverage.coverage = count as f64 / eligible.len() as f64;
+        eligible.shuffle(&mut StdRng::seed_from_u64(plan.seed ^ SUBSET_SALT));
+        eligible.truncate(count);
+        eligible.sort_unstable();
+
+        let means = eligible
+            .iter()
+            .map(|&i| creature.synapses[i].weight)
+            .collect();
+        Ok(Self {
+            state: State {
+                posterior: GaussianPosterior::new(means, plan.posterior_scale, plan.prior_scale),
+                adam_mean: Adam::new(count),
+                adam_rho: Adam::new(count),
+            },
+            snapshot: None,
+            // Means, rhos, prior means and two Adam moments for two vectors.
+            usage: RunUsage {
+                posterior_bytes: (count * 7 * size_of::<f64>()) as u64,
+                ..RunUsage::default()
+            },
+            noise_variance: None,
+            records: 0,
+            step_factor: 1.0,
+            noise: StdRng::seed_from_u64(plan.seed ^ NOISE_SALT),
+            trainable: eligible,
+            plan: *plan,
+            gradient,
+            coverage,
+        })
+    }
+
+    /// Which weights this run trains.
+    pub fn coverage(&self) -> &Coverage {
+        &self.coverage
+    }
+
+    /// What the run has consumed so far.
+    pub fn usage(&self) -> &RunUsage {
+        &self.usage
+    }
+
+    /// Fix `τ²` (the incumbent's baseline MSE) and `N`.
+    pub fn set_likelihood(&mut self, noise_variance: f64, records: u64) {
+        self.noise_variance = Some(noise_variance.max(1e-12));
+        self.records = records;
+    }
+
+    /// Run one epoch from `incumbent`.
+    ///
+    /// `rate` scales both learning rates. The deadline is read once after each
+    /// record is read and before it is used; an incomplete minibatch is then
+    /// dropped.
+    ///
+    /// # Errors
+    /// Unreadable data, no records, or no likelihood set.
+    pub fn epoch(
+        &mut self,
+        incumbent: &CreatureExport,
+        training_data: &Path,
+        selection: RecordSelection<'_>,
+        output_weights: Option<&[f32]>,
+        deadline: Option<&Deadline<'_>>,
+        rate: f64,
+    ) -> Result<VariationalEpoch, String> {
+        self.check_topology(incumbent)?;
+        self.snapshot = None;
+        let before = self.state.clone();
+        let pass = if self.plan.jitter_only {
+            Ok(self.jitter(deadline))
+        } else {
+            self.train_pass(
+                incumbent,
+                training_data,
+                selection,
+                output_weights,
+                deadline,
+                rate,
+            )
+        };
+        match pass {
+            Ok(Pass::Done {
+                records,
+                loss,
+                partial,
+            }) => {
+                self.snapshot = Some(before);
+                Ok(VariationalEpoch::Proposed(Box::new(EpochProposal {
+                    candidate: self.with_weights(incumbent, &self.state.posterior.mean),
+                    records,
+                    partial,
+                    sampled_loss: loss,
+                    kl: self.state.posterior.kl(),
+                })))
+            }
+            Ok(Pass::Expired) => {
+                self.state = before;
+                Ok(VariationalEpoch::Expired)
+            }
+            Ok(Pass::NonFinite) => {
+                self.state = before;
+                self.usage.non_finite_rollbacks += 1;
+                self.step_factor *= 0.5;
+                Ok(VariationalEpoch::NonFinite)
+            }
+            Err(error) => {
+                self.state = before;
+                Err(error)
+            }
+        }
+    }
+
+    /// Keep (`true`) or undo (`false`) the last proposal. The noise stream is
+    /// not rewound, so the next attempt differs.
+    pub fn settle(&mut self, accepted: bool) {
+        let Some(before) = self.snapshot.take() else {
+            return;
+        };
+        if !accepted {
+            self.state = before;
+            self.usage.rejected_rollbacks += 1;
+            if !self.plan.jitter_only {
+                self.step_factor *= 0.5;
+            }
+        }
+    }
+
+    /// Posterior predictive diagnostics for `creature` over at most
+    /// `max_records` of the selection. Leaves the training state untouched.
+    ///
+    /// # Errors
+    /// Unreadable data or no records.
+    pub fn predictive(
+        &self,
+        creature: &CreatureExport,
+        training_data: &Path,
+        selection: RecordSelection<'_>,
+        output_weights: Option<&[f32]>,
+        max_records: u64,
+        samples: u32,
+    ) -> Result<PredictiveReport, String> {
+        self.check_topology(creature)?;
+        let samples = samples.max(1);
+        let measure = TrainMeasure::new(TrainCost::Mse, output_weights);
+        let posterior = &self.state.posterior;
+        let mut rng = StdRng::seed_from_u64(self.plan.seed ^ NOISE_SALT ^ PREDICTIVE_SALT);
+        let mut weights = posterior.mean.clone();
+        let mut mean_network = compile(&self.with_weights(creature, &weights))?;
+        let mut networks = Vec::with_capacity(samples as usize);
+        for _ in 0..samples {
+            let eps = draw(&mut rng, weights.len());
+            posterior.sample_into(&eps, &mut weights);
+            networks.push(compile(&self.with_weights(creature, &weights))?);
+        }
+
+        let outputs = creature.output;
+        let config = TrainingDataConfig::new(creature.input, outputs);
+        let mut cursor = RecordCursor::open(training_data, config, selection)?;
+        let mut record = empty_record();
+        let mut point = vec![0.0f32; outputs];
+        let mut drawn = vec![vec![0.0f32; outputs]; networks.len()];
+        let mut average = vec![0.0f32; outputs];
+        let (mut count, mut predictive, mut mean_weight, mut variance) = (0u64, 0.0, 0.0, 0.0);
+        while count < max_records && cursor.next_into(&mut record)? {
+            mean_network.activate_into(&record.inputs, &mut point);
+            for (network, out) in networks.iter_mut().zip(&mut drawn) {
+                network.activate_into(&record.inputs, out);
+            }
+            for (i, slot) in average.iter_mut().enumerate() {
+                let n = f64::from(samples);
+                let mean = drawn.iter().map(|d| f64::from(d[i])).sum::<f64>() / n;
+                variance += drawn
+                    .iter()
+                    .map(|d| (f64::from(d[i]) - mean).powi(2))
+                    .sum::<f64>()
+                    / n;
+                *slot = mean as f32;
+            }
+            predictive += measure.record_mse(&record.outputs, &average);
+            mean_weight += measure.record_mse(&record.outputs, &point);
+            count += 1;
+        }
+        if count == 0 {
+            return Err("no training records read".into());
+        }
+        let n = count as f64;
+        Ok(PredictiveReport {
+            records: count,
+            samples,
+            posterior_predictive_mse: predictive / n,
+            mean_weight_mse: mean_weight / n,
+            predictive_std: (variance / (n * outputs as f64)).sqrt(),
+        })
+    }
+
+    fn check_topology(&self, creature: &CreatureExport) -> Result<(), String> {
+        if creature.synapses.len() != self.coverage.total_weights
+            || creature.neurons.len() != self.coverage.biases_held
+        {
+            return Err("variational: the creature's topology changed during the run".into());
+        }
+        Ok(())
+    }
+
+    /// `creature` with the trainable weights replaced.
+    fn with_weights(&self, creature: &CreatureExport, weights: &[f64]) -> CreatureExport {
+        let mut out = creature.clone();
+        for (&i, &w) in self.trainable.iter().zip(weights) {
+            out.synapses[i].weight = w;
+        }
+        out
+    }
+
+    /// Matched noise control: one jitter of the means, no gradient.
+    fn jitter(&mut self, deadline: Option<&Deadline<'_>>) -> Pass {
+        if deadline.is_some_and(Deadline::expired) {
+            return Pass::Expired;
+        }
+        for mean in &mut self.state.posterior.mean {
+            *mean += self.plan.posterior_scale * standard_normal(&mut self.noise);
+            if !(*mean as f32).is_finite() {
+                return Pass::NonFinite;
+            }
+        }
+        Pass::Done {
+            records: self.records,
+            loss: f64::NAN,
+            partial: false,
+        }
+    }
+
+    fn train_pass(
+        &mut self,
+        incumbent: &CreatureExport,
+        training_data: &Path,
+        selection: RecordSelection<'_>,
+        output_weights: Option<&[f32]>,
+        deadline: Option<&Deadline<'_>>,
+        rate: f64,
+    ) -> Result<Pass, String> {
+        let tau2 = self
+            .noise_variance
+            .ok_or("variational: the likelihood has not been set")?;
+        let size = self
+            .records
+            .div_ceil(MAX_STEPS_PER_EPOCH)
+            .max(MIN_MINIBATCH);
+        let config = TrainingDataConfig::new(incumbent.input, incumbent.output);
+        let mut cursor = RecordCursor::open(training_data, config, selection)?;
+        let mut record = empty_record();
+        let mut batch: Option<Minibatch> = None;
+        let (mut records, mut loss_sum, mut partial) = (0u64, 0.0, false);
+        loop {
+            let read = cursor.next_into(&mut record)?;
+            if read {
+                if deadline.is_some_and(Deadline::expired) {
+                    partial = true;
+                    break;
+                }
+                let current = match &mut batch {
+                    Some(current) => current,
+                    None => {
+                        let eps = (0..self.plan.samples.max(1))
+                            .map(|_| draw(&mut self.noise, self.trainable.len()))
+                            .collect();
+                        let Some(opened) = self.open_batch(incumbent, eps)? else {
+                            return Ok(Pass::NonFinite);
+                        };
+                        batch.insert(opened)
+                    }
+                };
+                if !self.add_record(current, &record, output_weights, tau2) {
+                    return Ok(Pass::NonFinite);
+                }
+            }
+            // A full minibatch, or the natural end's short one.
+            if let Some(full) = batch.take_if(|b| !read || b.records == size) {
+                if !self.apply_batch(&full, incumbent.output, rate) {
+                    return Ok(Pass::NonFinite);
+                }
+                records += full.records;
+                loss_sum += full.loss_sum;
+            }
+            if !read {
+                break;
+            }
+        }
+        if records == 0 {
+            return if partial {
+                Ok(Pass::Expired)
+            } else {
+                Err("no training records read".into())
+            };
+        }
+        Ok(Pass::Done {
+            records,
+            loss: loss_sum / records as f64,
+            partial,
+        })
+    }
+
+    /// Compile one network per noise vector. `None` for a non-finite weight.
+    fn open_batch(
+        &self,
+        incumbent: &CreatureExport,
+        eps: Vec<Vec<f64>>,
+    ) -> Result<Option<Minibatch>, String> {
+        let mut scratch = incumbent.clone();
+        let mut sampled = vec![0.0; self.trainable.len()];
+        let mut weights = Vec::with_capacity(eps.len());
+        let mut networks = Vec::with_capacity(eps.len());
+        for noise in &eps {
+            self.state.posterior.sample_into(noise, &mut sampled);
+            if sampled.iter().any(|w| !(*w as f32).is_finite()) {
+                return Ok(None);
+            }
+            for (&i, &w) in self.trainable.iter().zip(&sampled) {
+                scratch.synapses[i].weight = w;
+            }
+            networks.push(compile(&scratch)?);
+            weights.push(scratch.synapses.iter().map(|s| s.weight).collect());
+        }
+        Ok(Some(Minibatch {
+            grads: vec![vec![0.0; incumbent.synapses.len()]; eps.len()],
+            eps,
+            weights,
+            networks,
+            loss_sum: 0.0,
+            records: 0,
+        }))
+    }
+
+    /// Forward and backward one record through every sample. `false` for a
+    /// non-finite loss.
+    fn add_record(
+        &mut self,
+        batch: &mut Minibatch,
+        record: &TrainingRecord,
+        output_weights: Option<&[f32]>,
+        tau2: f64,
+    ) -> bool {
+        let outputs = record.outputs.len();
+        let mut adjoint = vec![0.0; outputs];
+        let samples = batch.networks.len() as f64;
+        for ((network, weights), grad) in batch
+            .networks
+            .iter_mut()
+            .zip(&batch.weights)
+            .zip(&mut batch.grads)
+        {
+            let traced = network.activate_and_trace(&record.inputs, outputs);
+            let mut error = 0.0;
+            for (i, slot) in adjoint.iter_mut().enumerate() {
+                let v = output_weights.map_or(1.0, |w| f64::from(w[i]));
+                let residual = f64::from(record.outputs[i]) - f64::from(traced[i]);
+                error += v * residual * residual / outputs as f64;
+                *slot = -v * residual / (outputs as f64 * tau2);
+            }
+            if !error.is_finite() {
+                return false;
+            }
+            batch.loss_sum += error / samples;
+            self.gradient.accumulate(network, weights, &adjoint, grad);
+            self.usage.gradient_passes += 1;
+        }
+        batch.records += 1;
+        true
+    }
+
+    /// Averages of `dJ_lik/dw` and `dJ_lik/dw · ε` over records and samples.
+    fn averages(&self, batch: &Minibatch) -> (Vec<f64>, Vec<f64>) {
+        let scale = 1.0 / (batch.records as f64 * batch.eps.len() as f64);
+        let mut g = vec![0.0; self.trainable.len()];
+        let mut g_eps = vec![0.0; self.trainable.len()];
+        for (grad, eps) in batch.grads.iter().zip(&batch.eps) {
+            for (k, &i) in self.trainable.iter().enumerate() {
+                g[k] += grad[i] * scale;
+                g_eps[k] += grad[i] * eps[k] * scale;
+            }
+        }
+        (g, g_eps)
+    }
+
+    fn apply_batch(&mut self, batch: &Minibatch, outputs: usize, rate: f64) -> bool {
+        let (g, g_eps) = self.averages(batch);
+        let count = self.records.max(1) as f64 * outputs as f64;
+        self.apply_step(&g, &g_eps, self.plan.kl_strength / count, rate)
+    }
+
+    /// One Adam step. `false` for a non-finite gradient or parameter.
+    fn apply_step(&mut self, g: &[f64], g_eps: &[f64], kl_weight: f64, rate: f64) -> bool {
+        let state = &mut self.state;
+        let (d_mean, d_rho) = state.posterior.gradient(g, g_eps, kl_weight);
+        if d_mean.iter().chain(&d_rho).any(|d| !d.is_finite()) {
+            return false;
+        }
+        let factor = self.step_factor * rate;
+        state.adam_mean.step(
+            &mut state.posterior.mean,
+            &d_mean,
+            MEAN_STEP * self.plan.posterior_scale * factor,
+        );
+        state
+            .adam_rho
+            .step(&mut state.posterior.rho, &d_rho, RHO_STEP * factor);
+        state.posterior.floor_scales();
+        self.usage.optimiser_steps += 1;
+        state.posterior.mean.iter().all(|m| (*m as f32).is_finite())
+            && state.posterior.rho.iter().all(|r| r.is_finite())
+    }
+}
+
+fn compile(creature: &CreatureExport) -> Result<CompiledNetwork, String> {
+    compile_creature(creature).map_err(|e| e.to_string())
+}
+
+fn draw(rng: &mut StdRng, len: usize) -> Vec<f64> {
+    (0..len).map(|_| standard_normal(rng)).collect()
+}
+
+fn empty_record() -> TrainingRecord {
+    TrainingRecord {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neat_core::parse_creature_json;
+    use std::cell::Cell;
+    use tempfile::{TempDir, tempdir};
+
+    const LINEAR: &str = r#"{"input":1,"output":1,"forwardOnly":true,
+      "neurons":[{"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}],
+      "synapses":[{"fromUUID":"input-0","toUUID":"o1","weight":0.5}]}"#;
+
+    /// One frozen, one condition, one into STEP, and trainable links.
+    const MIXED: &str = r#"{"input":2,"output":1,"forwardOnly":true,
+      "neurons":[
+        {"type":"hidden","uuid":"h1","bias":0.1,"squash":"TANH"},
+        {"type":"hidden","uuid":"s1","bias":0.0,"squash":"STEP"},
+        {"type":"output","uuid":"o1","bias":0.2,"squash":"IF"}],
+      "synapses":[
+        {"fromUUID":"input-0","toUUID":"h1","weight":0.3},
+        {"fromUUID":"input-1","toUUID":"h1","weight":0.4,"frozen":true},
+        {"fromUUID":"input-0","toUUID":"s1","weight":0.6},
+        {"fromUUID":"input-0","toUUID":"o1","weight":1.0,"type":"condition"},
+        {"fromUUID":"h1","toUUID":"o1","weight":0.7,"type":"positive"},
+        {"fromUUID":"input-1","toUUID":"o1","weight":-0.2,"type":"negative"}]}"#;
+
+    fn creature(json: &str) -> CreatureExport {
+        parse_creature_json(json).unwrap()
+    }
+
+    fn plan() -> VariationalPlan {
+        VariationalPlan {
+            jitter_only: false,
+            trainable_fraction: 1.0,
+            max_weights: 1000,
+            prior_scale: 1.0,
+            posterior_scale: 0.02,
+            kl_strength: 0.1,
+            samples: 2,
+            seed: 11,
+            outputs_only: false,
+            hidden_only: false,
+        }
+    }
+
+    fn corpus(rows: &[Vec<f32>]) -> TempDir {
+        let dir = tempdir().unwrap();
+        let bytes: Vec<u8> = rows
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        std::fs::write(dir.path().join("0.bin"), bytes).unwrap();
+        dir
+    }
+
+    fn line(n: u16) -> TempDir {
+        let rows: Vec<_> = (0..n)
+            .map(|i| {
+                let x = f32::from(i % 4) - 1.5;
+                vec![x, 2.0 * x]
+            })
+            .collect();
+        corpus(&rows)
+    }
+
+    fn epoch(
+        run: &mut VariationalRun,
+        creature: &CreatureExport,
+        dir: &TempDir,
+        deadline: Option<&Deadline<'_>>,
+    ) -> VariationalEpoch {
+        run.epoch(
+            creature,
+            dir.path(),
+            RecordSelection::Prefix(None),
+            None,
+            deadline,
+            1.0,
+        )
+        .unwrap()
+    }
+
+    fn proposed(outcome: VariationalEpoch) -> EpochProposal {
+        match outcome {
+            VariationalEpoch::Proposed(p) => *p,
+            other => panic!("expected a proposal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_linear_estimator_matches_the_hand_formula_and_the_objective() {
+        let parent = creature(LINEAR);
+        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        run.state.posterior.mean[0] = 0.75;
+        let rows = [(1.0, 2.0), (-0.5, -1.0), (2.0, 3.0)];
+        let (tau2, lambda, eps) = (0.5, 0.1, 0.8);
+        let mut batch = run.open_batch(&parent, vec![vec![eps]]).unwrap().unwrap();
+        for (x, y) in rows {
+            let record = TrainingRecord {
+                inputs: vec![x],
+                outputs: vec![y],
+            };
+            assert!(run.add_record(&mut batch, &record, None, tau2));
+        }
+        let (g, g_eps) = run.averages(&batch);
+        let q = run.state.posterior.clone();
+        let kl_weight = lambda / 3.0;
+        let (d_mean, d_rho) = q.gradient(&g, &g_eps, kl_weight);
+
+        let w = 0.75 + q.scale(0) * eps;
+        let hand = rows
+            .iter()
+            .map(|&(x, y)| -(f64::from(y) - w * f64::from(x)) * f64::from(x) / tau2)
+            .sum::<f64>()
+            / 3.0;
+        assert!((g[0] - hand).abs() < 1e-5, "{} vs {hand}", g[0]);
+        assert!((g_eps[0] - hand * eps).abs() < 1e-5);
+
+        let objective = |mean: f64, rho: f64| {
+            let mut p = q.clone();
+            (p.mean[0], p.rho[0]) = (mean, rho);
+            let w = mean + p.scale(0) * eps;
+            let error: f64 = rows
+                .iter()
+                .map(|&(x, y)| (f64::from(y) - w * f64::from(x)).powi(2))
+                .sum();
+            error / 3.0 / (2.0 * tau2) + kl_weight * p.kl()
+        };
+        let (m, r, h) = (q.mean[0], q.rho[0], 1e-6);
+        let numeric_mean = (objective(m + h, r) - objective(m - h, r)) / (2.0 * h);
+        let numeric_rho = (objective(m, r + h) - objective(m, r - h)) / (2.0 * h);
+        assert!((d_mean[0] - numeric_mean).abs() < 1e-5);
+        assert!((d_rho[0] - numeric_rho).abs() < 1e-5);
+    }
+
+    #[test]
+    fn optimising_recovers_the_conjugate_posterior() {
+        let mut run = VariationalRun::new(&creature(LINEAR), &plan()).unwrap();
+        let xs: [f64; 4] = [-1.5, -0.5, 0.5, 1.5];
+        let ys: [f64; 4] = [-2.9, -1.2, 0.8, 3.1];
+        let tau2 = 0.5;
+        let n = 4.0;
+        let xx = xs.iter().map(|x| x * x).sum::<f64>();
+        let xy = xs.iter().zip(&ys).map(|(x, y)| x * y).sum::<f64>();
+        let precision = 1.0 + xx / tau2; // Prior N(0.5, 1).
+        let mean = (0.5 + xy / tau2) / precision;
+        let scale = precision.sqrt().recip();
+        run.plan.posterior_scale = 0.5;
+        for step in 0..6000 {
+            let q = &run.state.posterior;
+            // Exact expectations of `g` and `g·ε` (Stein).
+            let g = (xx * q.mean[0] - xy) / (n * tau2);
+            let g_eps = q.scale(0) * xx / (n * tau2);
+            let rate = 1.0 / (1.0 + f64::from(step) / 100.0);
+            assert!(run.apply_step(&[g], &[g_eps], 1.0 / n, rate));
+        }
+        let q = &run.state.posterior;
+        assert!((q.mean[0] - mean).abs() < 0.01, "{} vs {mean}", q.mean[0]);
+        assert!(
+            (q.scale(0) - scale).abs() < 0.01,
+            "{} vs {scale}",
+            q.scale(0)
+        );
+    }
+
+    #[test]
+    fn a_zero_variance_posterior_predicts_like_its_means() {
+        let parent = creature(LINEAR);
+        let dir = line(8);
+        let report = |scale: f64| {
+            let p = VariationalPlan {
+                posterior_scale: scale,
+                ..plan()
+            };
+            VariationalRun::new(&parent, &p)
+                .unwrap()
+                .predictive(
+                    &parent,
+                    dir.path(),
+                    RecordSelection::Prefix(None),
+                    None,
+                    6,
+                    16,
+                )
+                .unwrap()
+        };
+        let tight = report(1e-9);
+        assert_eq!((tight.records, tight.samples), (6, 16));
+        assert!((tight.posterior_predictive_mse - tight.mean_weight_mse).abs() < 1e-6);
+        assert!(tight.predictive_std < 1e-6);
+        assert!(report(0.5).predictive_std > 0.1);
+    }
+
+    #[test]
+    fn only_eligible_weights_move_and_the_rest_are_counted() {
+        let parent = creature(MIXED);
+        let dir = corpus(&[
+            vec![1.0, 0.5, 2.0],
+            vec![-1.0, 0.5, 1.0],
+            vec![0.5, -1.0, -1.0],
+        ]);
+        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        let c = run.coverage().clone();
+        assert_eq!(
+            (c.total_weights, c.eligible_weights, c.trainable_weights),
+            (6, 3, 3)
+        );
+        assert_eq!((c.frozen_weights, c.unsupported_weights), (1, 2));
+        assert_eq!(c.biases_held, 3);
+        run.set_likelihood(1.0, 3);
+        let p = proposed(epoch(&mut run, &parent, &dir, None));
+        assert_eq!((p.records, p.partial), (3, false));
+        for (i, (a, b)) in parent
+            .synapses
+            .iter()
+            .zip(&p.candidate.synapses)
+            .enumerate()
+        {
+            let moved = a.weight.to_bits() != b.weight.to_bits();
+            assert_eq!(moved, [0, 4, 5].contains(&i), "synapse {i}");
+        }
+        assert_eq!(parent.neurons, p.candidate.neurons);
+        assert_eq!(run.usage().gradient_passes, 6);
+        assert_eq!(run.usage().optimiser_steps, 1);
+
+        let scoped = VariationalPlan {
+            outputs_only: true,
+            ..plan()
+        };
+        let c = VariationalRun::new(&parent, &scoped)
+            .unwrap()
+            .coverage()
+            .clone();
+        assert_eq!((c.out_of_scope_weights, c.eligible_weights), (2, 2));
+        assert_eq!((c.frozen_weights, c.unsupported_weights), (1, 1));
+        let none = VariationalPlan {
+            outputs_only: true,
+            hidden_only: true,
+            ..plan()
+        };
+        let err = VariationalRun::new(&parent, &none).unwrap_err();
+        assert!(err.contains("no eligible weights"), "{err}");
+    }
+
+    #[test]
+    fn max_weights_caps_the_trainable_subset() {
+        let capped = VariationalPlan {
+            max_weights: 2,
+            ..plan()
+        };
+        let run = VariationalRun::new(&creature(MIXED), &capped).unwrap();
+        let c = run.coverage();
+        assert_eq!(c.trainable_weights, 2);
+        assert!(c.limited_by_max_weights);
+        assert!((c.coverage - 2.0 / 3.0).abs() < 1e-12);
+        assert_eq!(run.usage().posterior_bytes, 112);
+    }
+
+    #[test]
+    fn a_non_finite_epoch_restores_the_incumbent_posterior() {
+        let parent = creature(LINEAR);
+        let dir = line(16);
+        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        run.set_likelihood(1.0, 16);
+        let before = run.state.posterior.clone();
+        let outcome = run
+            .epoch(
+                &parent,
+                dir.path(),
+                RecordSelection::Prefix(None),
+                None,
+                None,
+                f64::INFINITY,
+            )
+            .unwrap();
+        assert!(
+            matches!(outcome, VariationalEpoch::NonFinite),
+            "{outcome:?}"
+        );
+        assert_eq!(run.state.posterior, before);
+        assert_eq!(run.usage().non_finite_rollbacks, 1);
+        assert_eq!(run.step_factor, 0.5);
+    }
+
+    #[test]
+    fn settle_restores_a_rejected_epoch_and_keeps_an_accepted_one() {
+        let parent = creature(LINEAR);
+        let dir = line(16);
+        for jitter_only in [false, true] {
+            let p = VariationalPlan {
+                jitter_only,
+                ..plan()
+            };
+            let mut run = VariationalRun::new(&parent, &p).unwrap();
+            run.set_likelihood(1.0, 16);
+            let start = run.state.posterior.clone();
+            let first = proposed(epoch(&mut run, &parent, &dir, None));
+            assert_eq!(first.records, 16);
+            run.settle(false);
+            assert_eq!(run.state.posterior, start);
+            assert_eq!(run.usage().rejected_rollbacks, 1);
+            let second = proposed(epoch(&mut run, &parent, &dir, None));
+            assert_ne!(
+                second.candidate.synapses[0].weight,
+                first.candidate.synapses[0].weight
+            );
+            run.settle(true);
+            assert_eq!(
+                run.state.posterior.mean[0],
+                second.candidate.synapses[0].weight
+            );
+        }
+    }
+
+    #[test]
+    fn the_deadline_expires_or_truncates_an_epoch() {
+        let parent = creature(LINEAR);
+        let dir = line(16);
+        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        run.set_likelihood(1.0, 16);
+        let start = run.state.posterior.clone();
+        let expired = Deadline::with_clock(1, || 1);
+        let outcome = epoch(&mut run, &parent, &dir, Some(&expired));
+        assert!(matches!(outcome, VariationalEpoch::Expired));
+        assert_eq!(run.state.posterior, start);
+
+        let reads = Cell::new(0u64);
+        let later = Deadline::with_clock(11, || {
+            reads.set(reads.get() + 1);
+            reads.get()
+        });
+        // The 11th record expires: one full minibatch of 8 is kept.
+        let p = proposed(epoch(&mut run, &parent, &dir, Some(&later)));
+        assert_eq!((p.records, p.partial), (8, true));
+        assert_eq!(run.usage().optimiser_steps, 1);
+    }
+}

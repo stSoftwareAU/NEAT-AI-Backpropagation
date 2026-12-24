@@ -8,6 +8,7 @@
 //! into `best.json`.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::creature_io::{ObservationWidth, load_forward_only_creature};
 use neat_ai_backpropagation::ffi::{NEAT_BACKPROP_ERR_TRAIN_FAILED, train_from_json};
@@ -90,6 +91,7 @@ fn train(creature_path: &Path, data: &Path, out: &Path) -> Result<TrainResult, S
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: out,
         scorer: None,
         apply: ApplyOptions::default(),
@@ -184,6 +186,7 @@ fn cli_train_exits_non_zero_on_zero_width_and_writes_nothing() {
             .arg(&data)
             .arg("--epochs")
             .arg("1")
+            .args(["--variational-mode", "ordinary"])
             .arg("--output-dir")
             .arg(&out)
             .output()
@@ -211,6 +214,7 @@ fn ffi_train_rejects_a_widthless_creature() {
         "epochs": 1,
         "maxRecords": 1,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
     });
     let err = train_from_json(&request.to_string()).expect_err("input 0 must be rejected");
     assert_eq!(err, INPUT_ERR);

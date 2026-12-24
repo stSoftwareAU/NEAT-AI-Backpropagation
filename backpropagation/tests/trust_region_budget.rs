@@ -11,6 +11,7 @@
 //! and the parity of an unbudgeted run with the historical fixed-step apply.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, DEFAULT_STEP_SCALE, TrainCreature, TrainEpochRecord, TrainJournalHeader,
@@ -119,6 +120,7 @@ impl Fixture {
             max_records: None,
             seed: 1,
             disable_random_samples: false,
+            variational: VariationalOptions::ordinary(),
             output_dir: &out,
             scorer: None,
             apply: ApplyOptions {

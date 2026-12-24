@@ -44,6 +44,7 @@ fn request(data: &Path, out_dir: &Path) -> Value {
         "outputDir": out_dir,
         "epochs": EPOCHS,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
         "learningRate": 0.1,
         "acceptAlways": true,
     })

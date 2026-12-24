@@ -1,6 +1,7 @@
 //! Experimental standalone backpropagation CLI.
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::parser::ValueSource;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig, LearningRateStrategy};
 use neat_ai_backpropagation::deadline::Deadline;
 use neat_ai_backpropagation::ffi::{TRAIN_RESULT_FILE, build_train_response, capabilities_json};
@@ -10,8 +11,11 @@ use neat_ai_backpropagation::train::{
     default_output_dir, resolve_acceptance, run_train_until,
 };
 use neat_ai_backpropagation::trust_region::TrustRegion;
-use neat_ai_backpropagation::{TrainCost, TrainMeasure};
-use std::path::PathBuf;
+use neat_ai_backpropagation::{
+    TrainCost, TrainMeasure, VARIATIONAL_RECORD_FILE, VariationalOptions, VariationalRunRecord,
+};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Debug, Parser)]
@@ -287,6 +291,9 @@ enum Commands {
         /// epoch runs. Omit to run every epoch.
         #[arg(long)]
         target_error: Option<f64>,
+        /// Variational (Bayes by Backprop) controls (#248).
+        #[command(flatten)]
+        variational: VariationalOptions,
     },
     /// Print the JSON capability probe (including deadline support) and exit (#214).
     ///
@@ -304,8 +311,39 @@ fn main() -> ExitCode {
     }
 }
 
+/// Parse the command line, noting a `train` run that was given no `--seed`.
+fn parse_cli<I, T>(argv: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let matches = Cli::command().try_get_matches_from(argv)?;
+    let mut cli = Cli::from_arg_matches(&matches)?;
+    if let Commands::Train { variational, .. } = &mut cli.command {
+        variational.run_seed_missing = matches
+            .subcommand_matches("train")
+            .and_then(|train| train.value_source("seed"))
+            == Some(ValueSource::DefaultValue);
+    }
+    Ok(cli)
+}
+
+/// The one-line stderr summary of a run's variational record.
+fn variational_summary(record: &VariationalRunRecord, output_dir: &Path) -> String {
+    let outcome = serde_json::to_value(record.outcome)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{:?}", record.outcome));
+    format!(
+        "variational: run={} mode={} outcome={outcome} record={}",
+        record.run_id,
+        record.settings.mode.value,
+        output_dir.join(VARIATIONAL_RECORD_FILE).display()
+    )
+}
+
 fn run() -> Result<(), String> {
-    let cli = Cli::parse();
+    let cli = parse_cli(std::env::args_os()).unwrap_or_else(|e| e.exit());
     match cli.command {
         Commands::Train {
             creature,
@@ -338,6 +376,7 @@ fn run() -> Result<(), String> {
             cost,
             output_weights,
             target_error,
+            variational,
         } => {
             let cfg = train_backprop_config(
                 &rate,
@@ -385,6 +424,7 @@ fn run() -> Result<(), String> {
                     output_weights: output_weights.as_deref(),
                     target_error,
                     trace_store: trace_store.as_deref(),
+                    variational,
                 },
                 deadline.as_ref(),
             )?;
@@ -404,6 +444,7 @@ fn run() -> Result<(), String> {
                     a.score - b.score
                 );
             }
+            eprintln!("{}", variational_summary(&result.variational, &output_dir));
             let response = build_train_response(
                 result,
                 TrainMeasure::new(cost, output_weights.as_deref()),
@@ -446,6 +487,25 @@ mod tests {
         let mut argv = vec!["neat_ai_backpropagation", "train", "creature.json", "data"];
         argv.extend_from_slice(extra);
         Cli::parse_from(argv).command
+    }
+
+    #[test]
+    fn a_missing_seed_is_noted_though_the_run_seed_stays_one() {
+        let seeds = |extra: &[&str]| {
+            let mut argv = vec!["neat_ai_backpropagation", "train", "creature.json", "data"];
+            argv.extend_from_slice(extra);
+            match parse_cli(argv).expect("parse").command {
+                Commands::Train {
+                    corpus,
+                    variational,
+                    ..
+                } => (corpus.seed, variational.run_seed_missing, variational.seed),
+                Commands::Capabilities => panic!("expected train"),
+            }
+        };
+        assert_eq!(seeds(&[]), (1, true, None));
+        assert_eq!(seeds(&["--seed", "1"]), (1, false, None));
+        assert_eq!(seeds(&["--variational-seed", "9"]), (1, true, Some(9)));
     }
 
     #[test]

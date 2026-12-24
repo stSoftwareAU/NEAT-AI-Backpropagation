@@ -10,6 +10,7 @@
 #![cfg(unix)]
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::deadline::{Deadline, TimeoutPhase};
 use neat_ai_backpropagation::mse::compute_mse;
@@ -137,6 +138,7 @@ fn request<'a>(
         max_records: None,
         seed: 7,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: out,
         scorer: setup.scorer.as_deref(),
         apply: setup.apply,

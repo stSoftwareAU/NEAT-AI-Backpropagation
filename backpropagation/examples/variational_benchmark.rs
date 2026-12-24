@@ -388,7 +388,7 @@ fn run_child(mut command: Command) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{command:?} exited {}:\n{}",
+        "{command:?} failed ({}):\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     ))
