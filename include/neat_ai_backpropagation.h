@@ -88,7 +88,7 @@ const char *neat_backprop_version(void);
  *     "cliFlag":"--output-weights","costs":["MSE","RMSE"]},
  *     "variational":{"version":1,"requestField":"variational",
  *     "cliFlag":"--variational-mode",
- *     "modes":["ordinary","variational","jitter"],
+ *     "modes":["ordinary","variational","jitter","pointEstimate"],
  *     "resultFile":"variational-run.json"}}}
  *
  * A library built before issue #214 does not export this symbol. Probe for it
@@ -153,7 +153,7 @@ const char *neat_backprop_capabilities(void);
  *     // unset one is drawn; see the README for ranges and grids. A null mode
  *     // is drawn too: send "ordinary" to pin the ordinary trainer.
  *     "variational": {
- *       "mode": null,              // ordinary | variational | jitter
+ *       "mode": null,              // ordinary | variational | jitter | pointEstimate
  *       "trainableFraction": null, // (0, 1]
  *       "priorScale": null,        // (0, 1000]
  *       "posteriorScale": null,    // (0, 1000]

@@ -5,7 +5,9 @@
 
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::deadline::{Deadline, TimeoutPhase};
-use neat_ai_backpropagation::ffi::{TrainAbiResponse, capabilities_json, train_from_json};
+use neat_ai_backpropagation::ffi::{
+    TrainAbiRequest, TrainAbiResponse, capabilities_json, train_from_json,
+};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, ScorerAcceptance, TrainCreature, TrainRequest, TrainResult, TrainStatus,
     run_train_until,
@@ -748,6 +750,39 @@ fn jitter_passes_through_the_same_gate() {
 }
 
 #[test]
+fn a_point_estimate_passes_through_the_same_gate() {
+    let fixture = Fixture::new();
+    let options = explicit(VariationalMode::PointEstimate);
+    let result = train(&fixture, Knobs::new("a", options.clone())).unwrap();
+    assert_eq!(result.accepted_epochs, 1);
+    assert!(result.best.full_mse() < result.baseline.full_mse());
+    let record = &result.variational;
+    assert!(record.enabled && record.contributed);
+    assert!(record.noise_variance.is_some() && record.predictive.is_none());
+    assert!(record.epochs[0].kl.is_none() && record.epochs[0].sampled_loss.is_some());
+    // One network per minibatch: one backward pass per record.
+    assert_eq!(record.usage.as_ref().unwrap().gradient_passes, 64);
+    let entries = tag(&result.best_json, "variationalBackpropagation").unwrap();
+    let entry = entries.split(" | ").next().unwrap();
+    assert!(entry.contains("mode=pointEstimate"), "{entry}");
+    assert!(entry.contains("prior=1") && entry.contains("kl=0.01"));
+    assert!(!entry.contains(" samples="), "{entry}");
+
+    let scorer = fixture.scorer("scorer", &["0.5", "0.4"]);
+    let mut knobs = Knobs::new("rejected", options);
+    knobs.scorer = Some(&scorer);
+    knobs.acceptance = AcceptanceMode::Scorer(ScorerAcceptance::default());
+    let rejected = train(&fixture, knobs).unwrap();
+    assert_eq!(rejected.accepted_epochs, 0);
+    assert_eq!(weights(&rejected.creature), weights(&source()));
+
+    // The CLI spells it in kebab case.
+    let (record, _, _) = cli_ok(&fixture, "cli", &["--variational-mode", "point-estimate"]);
+    assert_eq!(record["settings"]["mode"]["value"], "pointEstimate");
+    assert_eq!(record["settings"]["mode"]["source"], "explicit");
+}
+
+#[test]
 fn a_non_finite_epoch_returns_the_parent() {
     // Finite as f64 and saturating through TANH, but infinite as f32.
     let mut creature = creature_json();
@@ -782,8 +817,21 @@ fn an_abi_request_without_a_seed_draws_one_and_the_capability_is_advertised() {
             "version": 1,
             "requestField": "variational",
             "cliFlag": "--variational-mode",
-            "modes": ["ordinary", "variational", "jitter"],
+            "modes": ["ordinary", "variational", "jitter", "pointEstimate"],
             "resultFile": "variational-run.json",
         })
     );
+    // Every advertised mode is a value the request field accepts.
+    for mode in caps["capabilities"]["variational"]["modes"]
+        .as_array()
+        .unwrap()
+    {
+        let options: VariationalOptions =
+            serde_json::from_value(json!({"mode": mode})).unwrap_or_else(|e| panic!("{mode}: {e}"));
+        assert_eq!(json!(options.mode.unwrap()), *mode);
+        let body = request(&fixture, "parse", json!({"mode": mode})).to_string();
+        let parsed: TrainAbiRequest =
+            serde_json::from_str(&body).unwrap_or_else(|e| panic!("{mode}: {e}"));
+        assert_eq!(parsed.variational.mode, options.mode);
+    }
 }

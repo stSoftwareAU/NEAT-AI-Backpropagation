@@ -7,7 +7,7 @@ use crate::sampling::{RecordCursor, RecordSelection};
 use crate::trust_region::output_uuids;
 use crate::variational::gradient::PathwiseGradient;
 use crate::variational::posterior::{Adam, GaussianPosterior, standard_normal};
-use crate::variational::settings::{NOISE_SALT, SUBSET_SALT};
+use crate::variational::settings::{NOISE_SALT, SUBSET_SALT, VariationalMode};
 use neat_core::{
     CompiledNetwork, CreatureExport, NEURON_TYPE_CONSTANT, SquashType, SynapseType,
     TrainingDataConfig, TrainingRecord, compile_creature,
@@ -29,11 +29,12 @@ pub const MAX_STEPS_PER_EPOCH: u64 = 64;
 /// Separates the diagnostic noise stream from the training one.
 const PREDICTIVE_SALT: u64 = 0xD6E8_FEB8_6659_FD93;
 
-/// What a variational (or jitter) run should do.
+/// What a non-ordinary run should do.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VariationalPlan {
-    /// Random jitter of the means instead of gradient training.
-    pub jitter_only: bool,
+    /// How to propose: variational, jitter or point estimate (never
+    /// ordinary).
+    pub mode: VariationalMode,
     /// Fraction of eligible weights to train.
     pub trainable_fraction: f64,
     /// Cap on trainable weights.
@@ -44,7 +45,7 @@ pub struct VariationalPlan {
     pub posterior_scale: f64,
     /// KL strength.
     pub kl_strength: f64,
-    /// Monte Carlo samples per minibatch.
+    /// Monte Carlo samples per minibatch (variational only).
     pub samples: u32,
     /// Experiment seed.
     pub seed: u64,
@@ -105,8 +106,8 @@ pub struct EpochProposal {
     pub records: u64,
     /// Whether the deadline cut the epoch short.
     pub partial: bool,
-    /// Mean sampled-weight MSE over those records (NaN under jitter, which
-    /// measures no loss).
+    /// Mean sampled-weight MSE over those records (the loss at the means
+    /// under a point estimate; NaN under jitter, which measures no loss).
     pub sampled_loss: f64,
     /// Total `KL(q ‖ p)` after the epoch.
     pub kl: f64,
@@ -300,7 +301,7 @@ impl VariationalRun {
         self.check_topology(incumbent)?;
         self.snapshot = None;
         let before = self.state.clone();
-        let pass = if self.plan.jitter_only {
+        let pass = if self.plan.mode == VariationalMode::Jitter {
             Ok(self.jitter(deadline))
         } else {
             self.train_pass(
@@ -353,7 +354,7 @@ impl VariationalRun {
         if !accepted {
             self.state = before;
             self.usage.rejected_rollbacks += 1;
-            if !self.plan.jitter_only {
+            if self.plan.mode != VariationalMode::Jitter {
                 self.step_factor *= 0.5;
             }
         }
@@ -494,9 +495,7 @@ impl VariationalRun {
                 let current = match &mut batch {
                     Some(current) => current,
                     None => {
-                        let eps = (0..self.plan.samples.max(1))
-                            .map(|_| draw(&mut self.noise, self.trainable.len()))
-                            .collect();
+                        let eps = self.batch_noise();
                         let Some(opened) = self.open_batch(incumbent, eps)? else {
                             return Ok(Pass::NonFinite);
                         };
@@ -531,6 +530,18 @@ impl VariationalRun {
             loss: loss_sum / records as f64,
             partial,
         })
+    }
+
+    /// One noise vector per network of a minibatch. A point estimate is a
+    /// single network at the means, and leaves the noise stream alone.
+    fn batch_noise(&mut self) -> Vec<Vec<f64>> {
+        let len = self.trainable.len();
+        if self.plan.mode == VariationalMode::PointEstimate {
+            return vec![vec![0.0; len]];
+        }
+        (0..self.plan.samples.max(1))
+            .map(|_| draw(&mut self.noise, len))
+            .collect()
     }
 
     /// Compile one network per noise vector. `None` for a non-finite weight.
@@ -621,8 +632,10 @@ impl VariationalRun {
         self.apply_step(&g, &g_eps, self.plan.kl_strength / count, rate)
     }
 
-    /// One Adam step. `false` for a non-finite gradient or parameter.
+    /// One Adam step. `false` for a non-finite gradient or parameter. A point
+    /// estimate never steps `rho`.
     fn apply_step(&mut self, g: &[f64], g_eps: &[f64], kl_weight: f64, rate: f64) -> bool {
+        let fit_scale = self.plan.mode != VariationalMode::PointEstimate;
         let state = &mut self.state;
         let (d_mean, d_rho) = state.posterior.gradient(g, g_eps, kl_weight);
         if d_mean.iter().chain(&d_rho).any(|d| !d.is_finite()) {
@@ -634,10 +647,12 @@ impl VariationalRun {
             &d_mean,
             MEAN_STEP * self.plan.posterior_scale * factor,
         );
-        state
-            .adam_rho
-            .step(&mut state.posterior.rho, &d_rho, RHO_STEP * factor);
-        state.posterior.floor_scales();
+        if fit_scale {
+            state
+                .adam_rho
+                .step(&mut state.posterior.rho, &d_rho, RHO_STEP * factor);
+            state.posterior.floor_scales();
+        }
         self.usage.optimiser_steps += 1;
         state.posterior.mean.iter().all(|m| (*m as f32).is_finite())
             && state.posterior.rho.iter().all(|r| r.is_finite())
@@ -690,7 +705,7 @@ mod tests {
 
     fn plan() -> VariationalPlan {
         VariationalPlan {
-            jitter_only: false,
+            mode: VariationalMode::Variational,
             trainable_fraction: 1.0,
             max_weights: 1000,
             prior_scale: 1.0,
@@ -947,11 +962,12 @@ mod tests {
     fn settle_restores_a_rejected_epoch_and_keeps_an_accepted_one() {
         let parent = creature(LINEAR);
         let dir = line(16);
-        for jitter_only in [false, true] {
-            let p = VariationalPlan {
-                jitter_only,
-                ..plan()
-            };
+        for mode in [
+            VariationalMode::Variational,
+            VariationalMode::Jitter,
+            VariationalMode::PointEstimate,
+        ] {
+            let p = VariationalPlan { mode, ..plan() };
             let mut run = VariationalRun::new(&parent, &p).unwrap();
             run.set_likelihood(1.0, 16);
             let start = run.state.posterior.clone();
@@ -971,6 +987,37 @@ mod tests {
                 second.candidate.synapses[0].weight
             );
         }
+    }
+
+    #[test]
+    fn a_point_estimate_ignores_the_noise_seed_and_holds_the_scales() {
+        let parent = creature(LINEAR);
+        let dir = line(16);
+        let run_with = |mode, seed| {
+            let p = VariationalPlan {
+                mode,
+                seed,
+                ..plan()
+            };
+            let mut run = VariationalRun::new(&parent, &p).unwrap();
+            run.set_likelihood(1.0, 16);
+            let proposal = proposed(epoch(&mut run, &parent, &dir, None));
+            (proposal.candidate.synapses[0].weight.to_bits(), run)
+        };
+        let (first, run) = run_with(VariationalMode::PointEstimate, 11);
+        let (second, _) = run_with(VariationalMode::PointEstimate, 12);
+        assert_eq!(first, second);
+        assert_ne!(first, parent.synapses[0].weight.to_bits());
+        assert_ne!(
+            run_with(VariationalMode::Variational, 11).0,
+            run_with(VariationalMode::Variational, 12).0
+        );
+        // One network per minibatch, no noise drawn and `rho` untouched.
+        assert_eq!(run.usage().gradient_passes, 16);
+        assert_eq!(run.usage().optimiser_steps, 2);
+        assert_eq!(run.noise, StdRng::seed_from_u64(11 ^ NOISE_SALT));
+        let start = GaussianPosterior::new(vec![0.5], 0.02, 1.0);
+        assert_eq!(run.state.posterior.rho, start.rho);
     }
 
     #[test]

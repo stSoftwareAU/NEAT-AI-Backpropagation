@@ -21,15 +21,25 @@ pub(crate) const NOISE_SALT: u64 = 0x5851_F42D_4C95_7F2D;
 const SEED_MASK: u64 = (1 << 53) - 1;
 
 /// How a run proposes its candidates.
+///
+/// [`Display`](fmt::Display) writes the serde (JSON) name; the CLI spells a
+/// two-word mode in kebab case (`point-estimate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "camelCase")]
 pub enum VariationalMode {
     /// The existing deterministic trainer (the control).
     Ordinary,
-    /// Bayes by Backprop.
+    /// Bayes by Backprop. Against `PointEstimate` it isolates the weight
+    /// distribution: sampled weights and a learnt scale.
     Variational,
-    /// Matched noise control: random weight jitter, no gradient. Explicit only.
+    /// Matched noise control: random weight jitter, no gradient. Isolates what
+    /// random moves alone get past the gate. Explicit only.
     Jitter,
+    /// Optimiser control: the same subset, minibatches, Adam mean step and KL
+    /// mean term (MAP) as `Variational`, but no weight noise and no scale
+    /// update. Isolates the optimiser from the weight distribution. The
+    /// posterior scale only sets the optimiser's step. Explicit only.
+    PointEstimate,
 }
 
 impl fmt::Display for VariationalMode {
@@ -38,6 +48,7 @@ impl fmt::Display for VariationalMode {
             Self::Ordinary => "ordinary",
             Self::Variational => "variational",
             Self::Jitter => "jitter",
+            Self::PointEstimate => "pointEstimate",
         })
     }
 }
@@ -67,8 +78,10 @@ pub const MAX_WEIGHTS_GRID: [usize; 2] = [1024, 4096];
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, clap::Args)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct VariationalOptions {
-    /// Proposal mode: ordinary, variational (Bayes by Backprop) or jitter
-    /// (matched noise control). Unset: drawn (never jitter).
+    /// Proposal mode: ordinary, variational (Bayes by Backprop), jitter
+    /// (matched noise control) or point-estimate (same optimiser, no noise;
+    /// the posterior scale only sets its step). Unset: drawn (ordinary or
+    /// variational only).
     #[arg(long = "variational-mode", value_enum)]
     pub mode: Option<VariationalMode>,
     /// Fraction of eligible weights to train, in (0, 1].
@@ -197,14 +210,21 @@ impl ResolvedSettings {
     /// Mark which settings the effective mode uses.
     fn refresh_applied(&mut self) {
         let mode = self.mode.value;
-        let all = mode == VariationalMode::Variational;
-        let noise = all || mode == VariationalMode::Jitter;
-        mark(&mut self.trainable_fraction, noise, mode);
-        mark(&mut self.prior_scale, all, mode);
-        mark(&mut self.posterior_scale, noise, mode);
-        mark(&mut self.kl_strength, all, mode);
-        mark(&mut self.samples, all, mode);
-        mark(&mut self.max_weights, noise, mode);
+        let subset = mode != VariationalMode::Ordinary;
+        let fitted = matches!(
+            mode,
+            VariationalMode::Variational | VariationalMode::PointEstimate
+        );
+        mark(&mut self.trainable_fraction, subset, mode);
+        mark(&mut self.prior_scale, fitted, mode);
+        mark(&mut self.posterior_scale, subset, mode);
+        mark(&mut self.kl_strength, fitted, mode);
+        mark(
+            &mut self.samples,
+            mode == VariationalMode::Variational,
+            mode,
+        );
+        mark(&mut self.max_weights, subset, mode);
     }
 }
 
@@ -371,7 +391,10 @@ mod tests {
         covers!(kl_strength, KL_STRENGTH_GRID);
         covers!(samples, SAMPLES_GRID);
         covers!(max_weights, MAX_WEIGHTS_GRID);
-        assert!(runs.iter().all(|r| r.mode.value != VariationalMode::Jitter));
+        assert!(runs.iter().all(|r| !matches!(
+            r.mode.value,
+            VariationalMode::Jitter | VariationalMode::PointEstimate
+        )));
     }
 
     #[test]
@@ -414,6 +437,15 @@ mod tests {
         assert!(jitter.max_weights.applied);
         assert!(!jitter.prior_scale.applied && !jitter.kl_strength.applied);
         assert!(!jitter.samples.applied);
+        let point = with(VariationalMode::PointEstimate);
+        assert!(point.trainable_fraction.applied && point.posterior_scale.applied);
+        assert!(point.prior_scale.applied && point.kl_strength.applied);
+        assert!(point.max_weights.applied);
+        assert!(!point.samples.applied);
+        assert_eq!(
+            point.samples.note.as_deref(),
+            Some("not applicable to pointEstimate mode")
+        );
     }
 
     #[test]

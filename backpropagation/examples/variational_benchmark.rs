@@ -1,9 +1,15 @@
 //! Reproducible benchmark of Bayes by Backprop weights (issue #248).
 //!
-//! Runs paired `train` processes through the standalone CLI: the ordinary
-//! trainer, a matched noise ("jitter") control and Bayes by Backprop
-//! ("variational"), each pair sharing one starting creature, corpus, seed and
-//! budget. Two generated fixtures are used:
+//! Runs paired `train` processes through the standalone CLI, each set sharing
+//! one starting creature, corpus, seed and budget. Four arms:
+//!
+//! - `ordinary`: the existing trainer.
+//! - `jitter`: matched random weight noise, no gradient.
+//! - `point-estimate`: Bayes by Backprop's optimiser (minibatch Adam on exact
+//!   gradients, KL mean term) with no weight noise.
+//! - `variational`: Bayes by Backprop.
+//!
+//! Two generated fixtures are used:
 //!
 //! - `plateau`: a learnable target, starting from a creature already matured by
 //!   the ordinary trainer.
@@ -12,8 +18,14 @@
 //!
 //! The example is also its own scorer: given exactly two existing directories
 //! (`<creature-dir> <training-data-dir>`) it scores every creature over the
-//! whole corpus with `neat_core::score` and prints one JSON line. A null result
-//! is reported as such.
+//! whole corpus with `neat_core::score` and prints one JSON line.
+//!
+//! The verdict is a null result unless variational's total verified gain beats
+//! both `ordinary` and `jitter`. It then credits the weight distribution only
+//! if variational also beats `point-estimate` seed by seed, on both verified
+//! gain and held-out error (more wins than losses and a two-sided sign test
+//! p < 0.05, ties dropped); otherwise the gain is the optimiser's. Held-out
+//! error is compared because verified gain is scored on the training corpus.
 //!
 //! ```text
 //! cargo build --release -p neat_ai_backpropagation && cargo run --release \
@@ -43,10 +55,14 @@ const RECORDS_PER_FILE: usize = 250;
 const HELD_OUT_RECORDS: usize = 1000;
 const MAX_RECORDS: &str = "400";
 const MATURE_EPOCHS: &str = "60";
-const ARMS: [&str; 3] = ["ordinary", "jitter", "variational"];
+const ARMS: [&str; 4] = ["ordinary", "jitter", "point-estimate", "variational"];
+/// Significance level of the paired sign test.
+const ALPHA: f64 = 0.05;
+/// Most pairs for which the sign test's counts stay exact in `u128`.
+const MAX_PAIRS: u64 = 120;
 
 #[derive(Debug, Parser)]
-#[command(about = "Paired ordinary / jitter / variational training benchmark")]
+#[command(about = "Paired ordinary / jitter / point-estimate / variational benchmark")]
 struct Args {
     /// Output directory; only its two fixture subdirectories are recreated.
     #[arg(long, default_value = ".backprop/variational-benchmark")]
@@ -58,7 +74,7 @@ struct Args {
     #[arg(long)]
     trainer: Option<PathBuf>,
     /// Seeds 1..=N, each run by every arm.
-    #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u64).range(1..=MAX_PAIRS))]
     pairs: u64,
     /// Epochs per arm run.
     #[arg(long, default_value_t = 8)]
@@ -148,11 +164,100 @@ struct ArmSummary {
     per_run: Vec<Run>,
 }
 
-#[derive(Debug, Default, Serialize)]
+/// Seed-by-seed tally from the subject's side.
+#[derive(Debug, Default, Clone, Copy, Serialize)]
 struct Paired {
     wins: usize,
     ties: usize,
     losses: usize,
+}
+
+impl Paired {
+    fn add(&mut self, outcome: std::cmp::Ordering) {
+        match outcome {
+            std::cmp::Ordering::Greater => self.wins += 1,
+            std::cmp::Ordering::Equal => self.ties += 1,
+            std::cmp::Ordering::Less => self.losses += 1,
+        }
+    }
+
+    fn p_value(self) -> f64 {
+        sign_test(self.wins, self.losses)
+    }
+
+    /// More wins than losses, and unlikely to be a fair coin.
+    fn majority(self) -> bool {
+        self.wins > self.losses && self.p_value() < ALPHA
+    }
+}
+
+/// Two-sided exact sign test of `wins` against `losses` (ties already dropped).
+fn sign_test(wins: usize, losses: usize) -> f64 {
+    let n = wins + losses;
+    // Row `n` of Pascal's triangle, in integers.
+    let mut row = vec![1u128];
+    for _ in 0..n {
+        let inner = row.windows(2).map(|pair| pair[0] + pair[1]);
+        row = std::iter::once(1)
+            .chain(inner)
+            .chain(std::iter::once(1))
+            .collect();
+    }
+    let tail: u128 = row[..=wins.min(losses)].iter().sum();
+    (2.0 * tail as f64 / 2f64.powi(n as i32)).min(1.0)
+}
+
+/// What a fixture's numbers support.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Finding {
+    /// Variational is not ahead of ordinary and jitter.
+    Null,
+    /// Ahead of those, but not of the same optimiser without noise.
+    Optimiser,
+    /// Ahead of the point estimate too, on gain and held-out error.
+    Distribution,
+}
+
+/// Total verified gain per arm, and variational's paired record against the
+/// point estimate (a held-out win is a lower error).
+#[derive(Debug, Clone, Copy)]
+struct Evidence {
+    ordinary: f64,
+    jitter: f64,
+    variational: f64,
+    gain_vs_point: Paired,
+    held_out_vs_point: Paired,
+}
+
+fn finding(e: &Evidence) -> Finding {
+    if !(e.variational > e.ordinary && e.variational > e.jitter) {
+        Finding::Null
+    } else if e.gain_vs_point.majority() && e.held_out_vs_point.majority() {
+        Finding::Distribution
+    } else {
+        Finding::Optimiser
+    }
+}
+
+/// Seed-by-seed held-out error, variational minus point estimate.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HeldOutPaired {
+    /// A win is a lower held-out error.
+    #[serde(flatten)]
+    tally: Paired,
+    sign_test_p: f64,
+    mean_difference: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GainPaired {
+    control: &'static str,
+    #[serde(flatten)]
+    tally: Paired,
+    sign_test_p: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -160,8 +265,9 @@ struct Paired {
 struct FixtureSummary {
     fixture: &'static str,
     arms: Vec<ArmSummary>,
-    variational_vs_ordinary: Paired,
-    variational_vs_jitter: Paired,
+    paired_verified_gain: Vec<GainPaired>,
+    held_out_vs_point_estimate: HeldOutPaired,
+    finding: Finding,
     verdict: String,
 }
 
@@ -527,48 +633,64 @@ fn summarise(arm: &'static str, runs: Vec<Run>, ordinary_mean_ms: f64) -> ArmSum
     }
 }
 
-/// Per-seed comparison; both arms' runs are in seed order.
-fn paired(subject: &ArmSummary, control: &ArmSummary) -> Paired {
+/// Per-seed verified gain; both arms' runs are in seed order.
+fn paired(subject: &ArmSummary, control: &ArmSummary) -> GainPaired {
     let mut tally = Paired::default();
     for (s, c) in subject.per_run.iter().zip(&control.per_run) {
-        let (s, c) = (s.verified_gain(), c.verified_gain());
-        if s > c {
-            tally.wins += 1;
-        } else if s < c {
-            tally.losses += 1;
-        } else {
-            tally.ties += 1;
-        }
+        tally.add(s.verified_gain().total_cmp(&c.verified_gain()));
     }
-    tally
+    GainPaired {
+        control: control.arm,
+        tally,
+        sign_test_p: tally.p_value(),
+    }
 }
 
-fn verdict(
-    fixture: Fixture,
-    ordinary: &ArmSummary,
-    jitter: &ArmSummary,
-    variational: &ArmSummary,
-) -> String {
-    let (o, j, v) = (
+/// Per-seed held-out clone error; the lower error wins.
+fn paired_held_out(subject: &ArmSummary, control: &ArmSummary) -> HeldOutPaired {
+    let pairs = || subject.per_run.iter().zip(&control.per_run);
+    let mut tally = Paired::default();
+    for (s, c) in pairs() {
+        tally.add(c.clone_error.total_cmp(&s.clone_error));
+    }
+    HeldOutPaired {
+        tally,
+        sign_test_p: tally.p_value(),
+        mean_difference: mean(pairs().map(|(s, c)| s.clone_error - c.clone_error))
+            .unwrap_or_default(),
+    }
+}
+
+/// `arms` are in [`ARMS`] order.
+fn verdict(fixture: Fixture, arms: &[ArmSummary; 4], finding: Finding) -> String {
+    let [ordinary, jitter, point, variational] = arms;
+    let gains = format!(
+        "variational {:.3e}, point-estimate {:.3e}, ordinary {:.3e}, jitter {:.3e}",
+        variational.total_verified_gain,
+        point.total_verified_gain,
         ordinary.total_verified_gain,
         jitter.total_verified_gain,
-        variational.total_verified_gain,
     );
-    let gains = format!("variational {v:.3e}, ordinary {o:.3e}, jitter {j:.3e}");
-    let mut text = if v > o && v > j {
-        format!(
-            "Variational's total verified gain is above both controls ({gains}) over {} pairs; \
-             check the paired counts before reading this as a reliable effect.",
+    let mut text = match finding {
+        Finding::Null => format!(
+            "No arm comparison shows variational ahead of both ordinary and jitter on total \
+             verified gain ({gains}): null result."
+        ),
+        Finding::Optimiser => format!(
+            "Variational is above ordinary and jitter ({gains}), but does not beat \
+             point-estimate on a majority of pairs in both verified gain and held-out error. \
+             The improvement is attributable to the minibatch optimiser; there is no evidence \
+             that the weight distribution helped. Null result for the Bayesian question."
+        ),
+        Finding::Distribution => format!(
+            "Variational is above ordinary and jitter ({gains}) and beats point-estimate on a \
+             majority of {} pairs in both verified gain and held-out error: evidence for the \
+             weight distribution on this fixture.",
             variational.runs
-        )
-    } else {
-        format!(
-            "No arm comparison shows variational ahead of both controls on total verified gain \
-             ({gains}): null result."
-        )
+        ),
     };
     if fixture == Fixture::NegativeControl {
-        let held_out: Vec<String> = [ordinary, jitter, variational]
+        let held_out: Vec<String> = arms
             .iter()
             .map(|a| {
                 let fell = a.held_out_mean_clone_error < a.held_out_parent_error;
@@ -619,22 +741,25 @@ fn print_fixture(summary: &FixtureSummary) {
         );
     }
     println!();
-    for (name, p) in [
-        ("ordinary", &summary.variational_vs_ordinary),
-        ("jitter", &summary.variational_vs_jitter),
-    ] {
+    for p in &summary.paired_verified_gain {
         println!(
-            "Paired, variational minus {name} (per-seed verified gain): \
-             {} wins / {} ties / {} losses.",
-            p.wins, p.ties, p.losses
+            "Paired, variational minus {} (per-seed verified gain): \
+             {} wins / {} ties / {} losses, sign test p = {:.3e}.",
+            p.control, p.tally.wins, p.tally.ties, p.tally.losses, p.sign_test_p
         );
     }
+    let h = &summary.held_out_vs_point_estimate;
+    println!(
+        "Paired, variational minus point-estimate (per-seed held-out error; a win is lower): \
+         {} wins / {} ties / {} losses, sign test p = {:.3e}, mean difference {:+.3e}.",
+        h.tally.wins, h.tally.ties, h.tally.losses, h.sign_test_p, h.mean_difference
+    );
     println!("\nVerdict: {}", summary.verdict);
 }
 
 fn run_fixture(bench: &Bench, fixture: Fixture) -> Result<FixtureSummary, String> {
     let dir = prepare(bench, fixture)?;
-    let mut runs: [Vec<Run>; 3] = Default::default();
+    let mut runs: [Vec<Run>; 4] = Default::default();
     for seed in 1..=bench.pairs {
         for (arm, arm_runs) in ARMS.iter().zip(&mut runs) {
             eprintln!("{}: seed {seed}, {arm}", fixture.name());
@@ -642,16 +767,29 @@ fn run_fixture(bench: &Bench, fixture: Fixture) -> Result<FixtureSummary, String
         }
     }
     let ordinary_ms = mean(runs[0].iter().map(|r| r.elapsed_ms)).unwrap_or_default();
-    let [o, j, v] = runs;
-    let ordinary = summarise(ARMS[0], o, ordinary_ms);
-    let jitter = summarise(ARMS[1], j, ordinary_ms);
-    let variational = summarise(ARMS[2], v, ordinary_ms);
+    let mut names = ARMS.iter();
+    let arms = runs.map(|r| summarise(names.next().expect("one name per arm"), r, ordinary_ms));
+    let [ordinary, jitter, point, variational] = &arms;
+    let paired_verified_gain = vec![
+        paired(variational, ordinary),
+        paired(variational, jitter),
+        paired(variational, point),
+    ];
+    let held_out = paired_held_out(variational, point);
+    let finding = finding(&Evidence {
+        ordinary: ordinary.total_verified_gain,
+        jitter: jitter.total_verified_gain,
+        variational: variational.total_verified_gain,
+        gain_vs_point: paired_verified_gain[2].tally,
+        held_out_vs_point: held_out.tally,
+    });
     Ok(FixtureSummary {
         fixture: fixture.name(),
-        variational_vs_ordinary: paired(&variational, &ordinary),
-        variational_vs_jitter: paired(&variational, &jitter),
-        verdict: verdict(fixture, &ordinary, &jitter, &variational),
-        arms: vec![ordinary, jitter, variational],
+        paired_verified_gain,
+        held_out_vs_point_estimate: held_out,
+        finding,
+        verdict: verdict(fixture, &arms, finding),
+        arms: arms.into(),
     })
 }
 
@@ -710,4 +848,53 @@ fn benchmark(args: &Args) -> Result<(), String> {
             "fixtures": fixtures,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn tally(wins: usize, ties: usize, losses: usize) -> Paired {
+        Paired { wins, ties, losses }
+    }
+
+    #[test]
+    fn the_sign_test_has_its_literal_values() {
+        assert_eq!(sign_test(8, 0), 0.007_812_5);
+        assert_eq!(sign_test(0, 8), 0.007_812_5);
+        assert_eq!(sign_test(4, 4), 1.0);
+        assert_eq!(sign_test(0, 0), 1.0);
+        assert_eq!(sign_test(5, 0), 0.0625);
+        assert_eq!(sign_test(9, 1), 0.021_484_375);
+        assert!(sign_test(MAX_PAIRS as usize, 0) > 0.0);
+    }
+
+    #[test]
+    fn a_majority_needs_more_wins_and_significance() {
+        assert!(tally(8, 16, 0).majority());
+        assert!(!tally(5, 0, 0).majority());
+        assert!(!tally(0, 0, 8).majority());
+        assert!(!tally(14, 0, 10).majority());
+    }
+
+    #[test]
+    fn the_finding_credits_the_distribution_only_on_both_measures() {
+        let strong = tally(20, 0, 4);
+        let weak = tally(13, 0, 11);
+        let case = |variational, gain_vs_point, held_out_vs_point| {
+            finding(&Evidence {
+                ordinary: 1.0,
+                jitter: 2.0,
+                variational,
+                gain_vs_point,
+                held_out_vs_point,
+            })
+        };
+        assert_eq!(case(2.0, strong, strong), Finding::Null);
+        assert_eq!(case(0.5, strong, strong), Finding::Null);
+        assert_eq!(case(3.0, weak, strong), Finding::Optimiser);
+        assert_eq!(case(3.0, strong, weak), Finding::Optimiser);
+        assert_eq!(case(3.0, tally(4, 0, 20), strong), Finding::Optimiser);
+        assert_eq!(case(3.0, strong, strong), Finding::Distribution);
+    }
 }

@@ -20,6 +20,11 @@ name = "neat_ai_backpropagation"
 path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
+# Runs the benchmark's verdict tests under plain `cargo test` (#248).
+[[example]]
+name = "variational_benchmark"
+test = true
+
 [[bin]]
 name = "neat_ai_backpropagation"
 path = "src/main.rs"

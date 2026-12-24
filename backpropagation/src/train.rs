@@ -490,7 +490,7 @@ fn build_variational_run(
         return Ok(None);
     }
     let plan = VariationalPlan {
-        jitter_only: mode == VariationalMode::Jitter,
+        mode,
         trainable_fraction: settings.trainable_fraction.value,
         max_weights: settings.max_weights.value,
         prior_scale: settings.prior_scale.value,
@@ -548,14 +548,15 @@ fn epoch_record(
     epoch: u64,
     proposal: &EpochProposal,
     accepted: bool,
-    jitter: bool,
+    mode: VariationalMode,
 ) -> VariationalEpochRecord {
     VariationalEpochRecord {
         epoch,
         records: proposal.records,
         partial: proposal.partial,
         sampled_loss: (!proposal.sampled_loss.is_nan()).then_some(proposal.sampled_loss),
-        kl: (!jitter).then_some(proposal.kl),
+        // Only a variational run has a posterior to report.
+        kl: (mode == VariationalMode::Variational).then_some(proposal.kl),
         non_finite: false,
         accepted,
     }
@@ -943,7 +944,8 @@ pub fn run_train_until(
             mse
         };
         run.set_likelihood(tau2, records);
-        if mode == VariationalMode::Variational {
+        // Both of these fit the likelihood; jitter does not.
+        if mode != VariationalMode::Jitter {
             record.noise_variance = Some(tau2);
         }
     }
@@ -1384,10 +1386,9 @@ pub fn run_train_until(
         let accepted = reason.accepted();
         if let (Some(run), Some(proposed)) = (&mut variational, &proposal) {
             run.settle(accepted);
-            let jitter = mode == VariationalMode::Jitter;
             record
                 .epochs
-                .push(epoch_record(epoch, proposed, accepted, jitter));
+                .push(epoch_record(epoch, proposed, accepted, mode));
         }
         fs::write(
             req.output_dir.join("candidate.json"),

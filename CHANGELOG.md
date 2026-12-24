@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `--variational-mode ordinary` or `"variational":{"mode":"ordinary"}`, which
   leaves `best.json` and `journal.jsonl` byte-identical to before. Adds the
   `--variational-*` flags and the C ABI `"variational"` object, a matched
-  `jitter` noise control, `variational-run.json`, the
+  `jitter` noise control, a `point-estimate` (JSON `pointEstimate`) optimiser
+  control, `variational-run.json`, the
   `variationalBackpropagation` provenance tag, a `variational` capability block
   and the `variational_benchmark` example.
 - The back-propagation tests NEAT-AI restored against this trainer now live

@@ -325,7 +325,7 @@ trainer; only the trainer CLI caps at ±1.
 
 These steps and the line search below belong to the ordinary trainer. A
 [variational epoch](#variational-weights-experiment-issue-248)
-uses neither.
+(any non-ordinary mode) uses neither.
 
 ```mermaid
 flowchart LR
@@ -437,7 +437,7 @@ cargo run -p neat_ai_backpropagation --release -- train \
 
 | Flag | Range | Drawn from (when unset) |
 | ---- | ----- | ----------------------- |
-| `--variational-mode` | `ordinary`, `variational`, `jitter` | `ordinary` 3 : `variational` 1 |
+| `--variational-mode` | `ordinary`, `variational`, `jitter`, `point-estimate` | `ordinary` 3 : `variational` 1 |
 | `--variational-trainable-fraction` | (0, 1] | `0.1`, `0.25`, `1.0` |
 | `--variational-prior-scale` | (0, 1000] | `0.05`, `0.2`, `1.0` |
 | `--variational-posterior-scale` | (0, 1000] | `0.001`, `0.005`, `0.02` |
@@ -450,7 +450,8 @@ cargo run -p neat_ai_backpropagation --release -- train \
 The C ABI takes the same settings as camelCase fields nested under
 `"variational"`: `mode`, `trainableFraction`, `priorScale`, `posteriorScale`,
 `klStrength`, `samples`, `maxWeights`, `seed` and `heldOut`. An out-of-range
-value is refused, even when the effective mode ignores it.
+value is refused, even when the effective mode ignores it. The CLI mode
+`point-estimate` is `pointEstimate` in JSON, the run record and the tag.
 
 - **Opt out** with `--variational-mode ordinary`, or
   `"variational":{"mode":"ordinary"}`. `best.json` and `journal.jsonl` are then
@@ -469,7 +470,8 @@ value is refused, even when the effective mode ignores it.
 - Objective `J = E[mean e_r / (2τ²)] + λ·KL(q‖p) / (N·O)` over `N` records and
   `O` outputs, where `e_r` is the record's (output-weighted) MSE and `λ` the KL
   strength. Each minibatch keeps the same KL weight.
-- Adam updates `μ` and `ρ`. A minibatch holds at least 8 records.
+- Adam updates `μ` and `ρ`. A minibatch holds at least 8 records, bar the last
+  of an epoch.
 - The forward pass is `neat-core`'s `activate_and_trace`, and its
   `apply_derivative` is reused where it is the true derivative. Its propagate
   loop is **not** used: it proposes target values, not `dLoss/dw`, which the
@@ -505,7 +507,7 @@ flowchart TD
 - The pathwise gradient is approximate across `IF` branch switches.
 - The step-scale ladder, a trust-region budget, cost `MAE` or no eligible
   weight cannot run it. A drawn mode is then recorded as `constrained` to
-  `ordinary`; an explicit `variational` or `jitter` is refused.
+  `ordinary`; an explicit non-ordinary mode is refused.
 - `--step-scale`, `--max-backtracks` and the adjustment clamps have no effect.
   `--learning-rate-strategy` only scales the step relative to the initial rate.
 - Trace-store traces hold no accumulated learning for these epochs.
@@ -513,12 +515,14 @@ flowchart TD
 #### Run record and provenance
 
 Each `train` run writes `<output-dir>/variational-run.json`, whatever its mode.
+A request refused before training starts writes none, and leaves any earlier
+run's file in place.
 
 | Field | Meaning |
 | ----- | ------- |
 | `runId`, `settings` | Replay identity; each value with its source (`explicit`, `drawn`, `constrained`) |
 | `coverage`, `usage`, `epochs` | Trained and excluded weights, work done, per-epoch results |
-| `status` | `completed`, `timedOut`, or `incomplete` (the run failed) |
+| `status` | `completed`, `timedOut`, or `incomplete` (the run failed part-way) |
 | `enabled` | The effective mode was not `ordinary` |
 | `contributed` | The experiment supplied an accepted epoch |
 | `outcome` | `noCandidate`, `rejected`, `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
@@ -528,13 +532,23 @@ Each `train` run writes `<output-dir>/variational-run.json`, whatever its mode.
 `sampledLoss` is never evidence of improvement. The corpus fingerprint covers
 file names and sizes only, not contents.
 
-When an accepted epoch came from `variational` or `jitter` mode, the creature
+When an accepted epoch came from any non-ordinary mode, the creature
 gains a `variationalBackpropagation` tag: newest entry first, at most 16. Tags
 are excluded from the creature `uuid`, so the tag is not part of structural
 identity.
 
-`jitter` is the matched noise control: it moves the chosen weights by random
-noise at the posterior scale, with no gradient. It is never drawn.
+#### Controls
+
+Neither control is ever drawn; both pass through the same gate.
+
+- `jitter` moves the chosen weights by random noise at the posterior scale, with
+  no gradient. It isolates what random moves alone get past the gate.
+- `point-estimate` has the same trainable subset, minibatches, Adam mean step
+  and KL mean term (MAP) as `variational`, but no weight noise (`ε = 0`), one
+  network per minibatch and no `ρ` step. It isolates the optimiser from the
+  weight distribution. The posterior scale only sets its step; `samples` does
+  not apply. Its `sampledLoss` is the loss at the means, and it records no `kl`
+  or `predictive`.
 
 #### Benchmark
 
@@ -547,10 +561,19 @@ cargo build --release -p neat_ai_backpropagation && cargo run --release \
 - Two generated fixtures: `plateau` (a learnable target, from an already matured
   creature) and `negative-control` (pure noise, so any win is luck or
   overfitting).
-- Three arms (`ordinary`, `jitter`, `variational`) share each starting
-  creature, corpus, seed and budget, with a separate held-out set.
+- Four arms (`ordinary`, `jitter`, `point-estimate`, `variational`) share each
+  starting creature, corpus, seed and budget, with a separate held-out set.
+  `--pairs` defaults to 24 (at most 120).
+- `variational` is compared seed by seed with each of the others on verified
+  gain, and with `point-estimate` on held-out error too, because verified gain
+  is scored on the training corpus.
+- Verdict: a null result unless `variational`'s total verified gain beats
+  `ordinary` and `jitter`. The gain is put down to the minibatch optimiser, not
+  the weight distribution, unless `variational` also beats `point-estimate` on
+  a majority of pairs in both verified gain and held-out error (more wins than
+  losses, two-sided sign test p < 0.05, ties dropped).
 - Without `--scorer` the example scores with `neat-core`'s score formula over
-  the whole corpus. A null result is reported as such.
+  the whole corpus.
 
 <!-- BENCHMARK-RESULTS -->
 
