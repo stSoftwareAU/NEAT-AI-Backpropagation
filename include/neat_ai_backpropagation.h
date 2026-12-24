@@ -159,9 +159,11 @@ const char *neat_backprop_capabilities(void);
  *       "posteriorScale": null,    // (0, 1000]
  *       "klStrength": null,        // [0, 1000000]
  *       "samples": null,           // 1..64
- *       "maxWeights": null,        // 1..1000000
+ *       "maxWeights": null,        // 1..1000000; an explicit
+ *                                  // trainableFraction raises a drawn one
  *       "seed": null,              // else "seed" when sent, else drawn
- *       "heldOut": null            // data directory, evaluated only
+ *       "heldOut": null            // data directory, evaluated only,
+ *                                  // checked before training
  *     }
  *   }
  *

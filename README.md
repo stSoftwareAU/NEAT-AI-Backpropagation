@@ -453,12 +453,27 @@ The C ABI takes the same settings as camelCase fields nested under
 value is refused, even when the effective mode ignores it. The CLI mode
 `point-estimate` is `pointEstimate` in JSON, the run record and the tag.
 
+An explicit `trainableFraction` wins over a drawn `maxWeights`: the cap is
+raised to what the fraction wants (at most 1000000) and recorded as
+`constrained`. An explicit `maxWeights` still caps it, and a drawn cap still
+caps a drawn fraction.
+
+The held-out directory is checked before training: it must hold `.bin` files,
+each a non-zero whole number of records.
+
 - **Opt out** with `--variational-mode ordinary`, or
   `"variational":{"mode":"ordinary"}`. `best.json` and `journal.jsonl` are then
   byte-identical to the trainer without the experiment; `variational-run.json`
   is the only extra file.
 - **Replay** by passing the recorded seed and setting values with the same
   creature, data and run flags.
+- **Replay identity** (`runId`) hashes the experiment and crate versions, the
+  run seed, the effective setting values and experiment seed (not their
+  sources), the backprop config, apply options, trust region, ladder,
+  acceptance settings, `acceptAlways`, `maxBacktracks`, cost, output weights,
+  `targetError`, record sampling, epochs, the record budget, the creature text
+  and the corpus fingerprint. The deadline, output directory, scorer path,
+  trace store and held-out directory are left out.
 
 #### The model
 
@@ -483,7 +498,10 @@ value is refused, even when the effective mode ignores it. The CLI mode
 - The mean-weight clone is judged once by the ordinary gate (slice MSE or
   scorer), with no backtracking.
 - A rejected proposal rolls the posterior back and halves the step (`jitter`
-  keeps its step). A non-finite value also rolls back and halves it.
+  keeps its step). A non-finite value also rolls back and halves the step (no
+  effect under `jitter`). That epoch journals a `nonFiniteEpoch` line with
+  `epoch` and `incumbentMse`, still honours `targetError`, and is not counted
+  in `completedEpochs`.
 - The deadline is read after each record; an unfinished minibatch is dropped,
   and with no completed step there is no candidate.
 
@@ -520,7 +538,8 @@ run's file in place.
 
 | Field | Meaning |
 | ----- | ------- |
-| `runId`, `settings` | Replay identity; each value with its source (`explicit`, `drawn`, `constrained`) |
+| `runId`, `settings` | Replay identity; each value with its source (`explicit`, `drawn`, `constrained`: forced to what the run can or must honour) |
+| `noiseVariance` | The `τ²` used (at least `1e-12`) |
 | `coverage`, `usage`, `epochs` | Trained and excluded weights, work done, per-epoch results |
 | `status` | `completed`, `timedOut`, or `incomplete` (the run failed part-way) |
 | `enabled` | The effective mode was not `ordinary` |
@@ -528,6 +547,14 @@ run's file in place.
 | `outcome` | `noCandidate`, `rejected`, `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
 | `verifiedWinner` | `rust_scorer` over the full corpus, for both parent and exported clone, gained at least `1e-6` |
 | `heldOut`, `predictive` | Diagnostics; never used to fit or accept |
+| `diagnosticsSkipped` | Which diagnostics the deadline or a timeout skipped, else `null` |
+| `usage.posteriorBytes`, `usage.minibatchBytes` | Posterior and optimiser state; per-sample weights, gradients and noise of a minibatch: samples × (2 × total weights + trainable) × 8 (one sample for `point-estimate`, 0 for `jitter`) |
+
+`minibatchBytes` excludes compiled networks, which `processPeakRssKb` covers,
+and `maxWeights` does not bound it.
+
+`best.json` and `journal.jsonl` are written before the diagnostics. An I/O
+error in them fails the run, leaving both on disk and the record `incomplete`.
 
 `sampledLoss` is never evidence of improvement. The corpus fingerprint covers
 file names and sizes only, not contents.
@@ -833,7 +860,9 @@ flowchart TD
 
 The chain is simplified: the record, batch and retry checks repeat.
 Any check that finds the deadline expired stops the run as `TimedOut` at
-that point.
+that point. The exception is the post-training variational diagnostics
+(issue #248): they are skipped and recorded in `diagnosticsSkipped`, and the
+status is not changed.
 
 When expiry cuts accumulation short under plain MSE acceptance, the learning
 from the records already read is applied **once**, with no backtracking. If
@@ -939,7 +968,7 @@ subcommand prints the capability JSON to stdout.
 CLI prints the same JSON from `capabilities`:
 
 ```json
-{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]},"targetError":{"version":1,"requestField":"targetError","cliFlag":"--target-error"},"variational":{"version":1,"requestField":"variational","cliFlag":"--variational-mode","modes":["ordinary","variational","jitter"],"resultFile":"variational-run.json"}}}
+{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]},"targetError":{"version":1,"requestField":"targetError","cliFlag":"--target-error"},"variational":{"version":1,"requestField":"variational","cliFlag":"--variational-mode","modes":["ordinary","variational","jitter","pointEstimate"],"resultFile":"variational-run.json"}}}
 ```
 
 The ABI version stays `1`, because the change is additive. A caller must not

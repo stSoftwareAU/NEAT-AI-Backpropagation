@@ -962,4 +962,75 @@ mod tests {
         assert_eq!(finding(&ordinary), Finding::Unresolved);
         assert_eq!(finding(&jitter), Finding::Unresolved);
     }
+
+    fn arm(arm: &'static str, clone_errors: &[f64]) -> ArmSummary {
+        let runs = clone_errors
+            .iter()
+            .map(|&clone_error| Run {
+                seed: 0,
+                attempts: 0,
+                accepted_epochs: 0,
+                gradient_passes: None,
+                scorer_runs: 0,
+                elapsed_ms: 1.0,
+                process_peak_rss_kb: None,
+                verified_winner: false,
+                score_gain: None,
+                parent_error: 1.0,
+                clone_error,
+                predictive: None,
+            })
+            .collect();
+        summarise(arm, runs, 1.0)
+    }
+
+    #[test]
+    fn the_lower_held_out_error_wins_the_pair() {
+        let subject = arm("variational", &[0.25, 0.25, 0.5, 0.75]);
+        let control = arm("point-estimate", &[0.5, 0.5, 0.5, 0.5]);
+        let held = paired_held_out(&subject, &control);
+        assert_eq!(
+            (held.tally.wins, held.tally.ties, held.tally.losses),
+            (2, 1, 1)
+        );
+        // Subject minus control: (-0.25 - 0.25 + 0 + 0.25) / 4.
+        assert_eq!(held.mean_difference, -0.0625);
+    }
+
+    fn run_record() -> Value {
+        json!({
+            "usage": {"gradientPasses": 4},
+            "verifiedWinner": true,
+            "scoreGain": 0.5,
+            "attempts": 1,
+            "acceptedEpochs": 1,
+            "scorerRuns": 2,
+            "elapsedMs": 3,
+            "processPeakRssKb": null,
+            "heldOut": {"parentError": 0.5, "cloneError": 0.25, "predictive": null},
+        })
+    }
+
+    #[test]
+    fn a_run_record_missing_a_key_is_refused_by_name() {
+        assert!(parse_run(&run_record(), 1, "variational").is_ok());
+        for (parent, key, named) in [
+            ("/heldOut", "cloneError", "heldOut.cloneError"),
+            ("", "scorerRuns", "scorerRuns"),
+        ] {
+            let mut value = run_record();
+            let object = value.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+            object.remove(key);
+            let err = parse_run(&value, 1, "variational").unwrap_err();
+            assert_eq!(err, format!("missing required key `{named}`"));
+        }
+    }
+
+    #[test]
+    fn a_verified_winner_without_a_gain_is_refused() {
+        let mut value = run_record();
+        value["scoreGain"] = Value::Null;
+        let err = parse_run(&value, 1, "variational").unwrap_err();
+        assert_eq!(err, "a verified winner has a null `scoreGain`");
+    }
 }

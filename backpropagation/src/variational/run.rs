@@ -383,6 +383,7 @@ impl VariationalRun {
     ///
     /// # Errors
     /// Unreadable data or no records.
+    #[allow(clippy::too_many_arguments)]
     pub fn predictive(
         &self,
         creature: &CreatureExport,
@@ -956,13 +957,31 @@ mod tests {
         assert_eq!(run.usage().posterior_bytes, 112);
     }
 
+    fn predictive(
+        run: &VariationalRun,
+        parent: &CreatureExport,
+        dir: &TempDir,
+    ) -> PredictiveReport {
+        let selection = RecordSelection::Prefix(None);
+        run.predictive(parent, dir.path(), selection, None, 64, 16, None)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn started(mode: VariationalMode, records: u64) -> VariationalRun {
+        let p = VariationalPlan { mode, ..plan() };
+        let mut run = VariationalRun::new(&creature(LINEAR), &p).unwrap();
+        run.set_likelihood(1.0, records);
+        run
+    }
+
     #[test]
-    fn a_non_finite_epoch_restores_the_incumbent_posterior() {
+    fn a_non_finite_epoch_restores_the_posterior_and_halves_the_step() {
         let parent = creature(LINEAR);
-        let dir = line(16);
-        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
-        run.set_likelihood(1.0, 16);
-        let before = run.state.posterior.clone();
+        // One minibatch, so one Adam step, whose size is the rate's.
+        let dir = line(8);
+        let mut run = started(VariationalMode::PointEstimate, 8);
+        let before = predictive(&run, &parent, &dir);
         let outcome = run
             .epoch(
                 &parent,
@@ -977,9 +996,16 @@ mod tests {
             matches!(outcome, VariationalEpoch::NonFinite),
             "{outcome:?}"
         );
-        assert_eq!(run.state.posterior, before);
+        assert_eq!(predictive(&run, &parent, &dir), before);
         assert_eq!(run.usage().non_finite_rollbacks, 1);
-        assert_eq!(run.step_factor, 0.5);
+
+        let moved = |run: &mut VariationalRun| {
+            proposed(epoch(run, &parent, &dir, None)).candidate.synapses[0].weight - 0.5
+        };
+        let full = moved(&mut started(VariationalMode::PointEstimate, 8));
+        let halved = moved(&mut run);
+        assert!(full.abs() > 1e-3, "{full}");
+        assert!((halved / full - 0.5).abs() < 1e-9, "{halved} vs {full}");
     }
 
     #[test]
@@ -991,14 +1017,12 @@ mod tests {
             VariationalMode::Jitter,
             VariationalMode::PointEstimate,
         ] {
-            let p = VariationalPlan { mode, ..plan() };
-            let mut run = VariationalRun::new(&parent, &p).unwrap();
-            run.set_likelihood(1.0, 16);
-            let start = run.state.posterior.clone();
+            let mut run = started(mode, 16);
+            let start = predictive(&run, &parent, &dir);
             let first = proposed(epoch(&mut run, &parent, &dir, None));
             assert_eq!(first.records, 16);
             run.settle(false);
-            assert_eq!(run.state.posterior, start);
+            assert_eq!(predictive(&run, &parent, &dir), start, "{mode}");
             assert_eq!(run.usage().rejected_rollbacks, 1);
             let second = proposed(epoch(&mut run, &parent, &dir, None));
             assert_ne!(
@@ -1006,10 +1030,12 @@ mod tests {
                 first.candidate.synapses[0].weight
             );
             run.settle(true);
-            assert_eq!(
-                run.state.posterior.mean[0],
-                second.candidate.synapses[0].weight
-            );
+            let mut network = compile(&second.candidate).unwrap();
+            let (mse, _) =
+                crate::mse::compute_mse(&second.candidate, &mut network, dir.path(), None).unwrap();
+            let kept = predictive(&run, &parent, &dir).mean_weight_mse;
+            assert!((kept - mse).abs() < 1e-9, "{mode}: {kept} vs {mse}");
+            assert!((start.mean_weight_mse - mse).abs() > 1e-6, "{mode}");
         }
     }
 
@@ -1026,35 +1052,38 @@ mod tests {
             let mut run = VariationalRun::new(&parent, &p).unwrap();
             run.set_likelihood(1.0, 16);
             let proposal = proposed(epoch(&mut run, &parent, &dir, None));
-            (proposal.candidate.synapses[0].weight.to_bits(), run)
+            (proposal, run)
         };
+        let weight = |p: &EpochProposal| p.candidate.synapses[0].weight;
         let (first, run) = run_with(VariationalMode::PointEstimate, 11);
         let (second, _) = run_with(VariationalMode::PointEstimate, 12);
-        assert_eq!(first, second);
-        assert_ne!(first, parent.synapses[0].weight.to_bits());
+        assert_eq!(weight(&first).to_bits(), weight(&second).to_bits());
         assert_ne!(
-            run_with(VariationalMode::Variational, 11).0,
-            run_with(VariationalMode::Variational, 12).0
+            weight(&first).to_bits(),
+            parent.synapses[0].weight.to_bits()
         );
-        // One network per minibatch, no noise drawn and `rho` untouched.
+        assert_ne!(
+            weight(&run_with(VariationalMode::Variational, 11).0),
+            weight(&run_with(VariationalMode::Variational, 12).0)
+        );
+        // One network per minibatch.
         assert_eq!(run.usage().gradient_passes, 16);
         assert_eq!(run.usage().optimiser_steps, 2);
-        assert_eq!(run.noise, StdRng::seed_from_u64(11 ^ NOISE_SALT));
-        let start = GaussianPosterior::new(vec![0.5], 0.02, 1.0);
-        assert_eq!(run.state.posterior.rho, start.rho);
+        // The KL at the new mean with the initial scale, 0.02.
+        let kl = crate::variational::posterior::gaussian_kl(weight(&first), 0.02, 0.5, 1.0);
+        assert!((first.kl - kl).abs() < 1e-12, "{} vs {kl}", first.kl);
     }
 
     #[test]
     fn the_deadline_expires_or_truncates_an_epoch() {
         let parent = creature(LINEAR);
         let dir = line(16);
-        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
-        run.set_likelihood(1.0, 16);
-        let start = run.state.posterior.clone();
+        let mut run = started(VariationalMode::Variational, 16);
+        let start = predictive(&run, &parent, &dir);
         let expired = Deadline::with_clock(1, || 1);
         let outcome = epoch(&mut run, &parent, &dir, Some(&expired));
         assert!(matches!(outcome, VariationalEpoch::Expired));
-        assert_eq!(run.state.posterior, start);
+        assert_eq!(predictive(&run, &parent, &dir), start);
 
         let reads = Cell::new(0u64);
         let later = Deadline::with_clock(11, || {
@@ -1065,5 +1094,52 @@ mod tests {
         let p = proposed(epoch(&mut run, &parent, &dir, Some(&later)));
         assert_eq!((p.records, p.partial), (8, true));
         assert_eq!(run.usage().optimiser_steps, 1);
+    }
+
+    #[test]
+    fn the_output_weights_shape_the_update() {
+        // One trainable weight feeding two outputs through frozen links.
+        let parent = creature(
+            r#"{"input":1,"output":2,"forwardOnly":true,
+              "neurons":[
+                {"type":"hidden","uuid":"h1","bias":0.0,"squash":"IDENTITY"},
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"},
+                {"type":"output","uuid":"o2","bias":0.0,"squash":"IDENTITY"}],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"h1","weight":0.5},
+                {"fromUUID":"h1","toUUID":"o1","weight":1.0,"frozen":true},
+                {"fromUUID":"h1","toUUID":"o2","weight":1.0,"frozen":true}]}"#,
+        );
+        // Residuals +2 and -1 at x = 1: unweighted the weight should rise,
+        // weighted [1, 3] it should fall.
+        let dir = corpus(&vec![vec![1.0, 2.5, -0.5]; 8]);
+        for mode in [VariationalMode::Variational, VariationalMode::PointEstimate] {
+            let step = |weights: Option<&[f32]>| {
+                let p = VariationalPlan {
+                    mode,
+                    posterior_scale: 1e-6,
+                    ..plan()
+                };
+                let mut run = VariationalRun::new(&parent, &p).unwrap();
+                run.set_likelihood(1.0, 8);
+                let selection = RecordSelection::Prefix(None);
+                let outcome = run
+                    .epoch(&parent, dir.path(), selection, weights, None, 1.0)
+                    .unwrap();
+                proposed(outcome).candidate.synapses[0].weight - 0.5
+            };
+            assert!(step(None) > 0.0, "{mode}");
+            assert!(step(Some(&[1.0, 3.0])) < 0.0, "{mode}");
+        }
+
+        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        let mut batch = run.open_batch(&parent, vec![vec![0.0]]).unwrap().unwrap();
+        let record = TrainingRecord {
+            inputs: vec![1.0],
+            outputs: vec![2.5, -0.5],
+        };
+        assert!(run.add_record(&mut batch, &record, Some(&[1.0, 3.0]), 0.5));
+        // -(1 x 2 + 3 x -1) / (2 outputs x tau2 0.5).
+        assert_eq!(run.averages(&batch).0, [1.0]);
     }
 }

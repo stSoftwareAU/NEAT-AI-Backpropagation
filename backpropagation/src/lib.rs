@@ -65,8 +65,8 @@ pub use train::{
     AcceptReason, AcceptanceMode, BEST_TRACE_FILE, DEFAULT_MIN_SCORE_IMPROVEMENT,
     DEFAULT_STEP_SCALE, FAILED_TRACE_DIR, HELD_OUT_PREDICTIVE_RECORDS, PREDICTIVE_RECORDS,
     PREDICTIVE_SAMPLES, ScorerAcceptance, TrainCandidateRecord, TrainCreature, TrainEpochRecord,
-    TrainJournalHeader, TrainRequest, TrainResult, TrainStatus, TrainTimedOutRecord,
-    resolve_acceptance, run_train, run_train_until,
+    TrainJournalHeader, TrainNonFiniteRecord, TrainRequest, TrainResult, TrainStatus,
+    TrainTimedOutRecord, resolve_acceptance, run_train, run_train_until,
 };
 pub use trust_region::{
     TrustRegion, TrustRegionApply, UpdateNorms, UpdateStats, apply_within_trust_region,

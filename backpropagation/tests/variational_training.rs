@@ -777,14 +777,15 @@ fn a_misaligned_or_empty_held_out_file_is_refused_before_training() {
 }
 
 /// A variational run with held-out data under a clock that advances one
-/// millisecond per read: the record, the reads, and whether `best.json` was on
-/// disk at the last one.
+/// millisecond per read: the record, the reads, and whether `best.json` and
+/// `journal.jsonl` were on disk at the last one.
 fn diagnose_at_tick(fixture: &Fixture, out: &str, tick: u64) -> (Value, u64, bool) {
     let best = fixture.path(out).join("best.json");
+    let journal = fixture.path(out).join("journal.jsonl");
     let (reads, best_seen) = (Cell::new(0u64), Cell::new(false));
     let deadline = Deadline::with_clock(tick, || {
         reads.set(reads.get() + 1);
-        best_seen.set(best.exists());
+        best_seen.set(best.exists() && journal.exists());
         reads.get()
     });
     let mut options = explicit(VariationalMode::Variational);
@@ -802,7 +803,10 @@ fn a_deadline_in_the_diagnostics_is_recorded_and_is_not_a_timeout() {
     let (record, total, best_seen) = diagnose_at_tick(&fixture, "full", u64::MAX);
     assert_eq!(record.get("diagnosticsSkipped"), Some(&Value::Null));
     assert_eq!(record["heldOut"]["predictive"]["records"], 64);
-    assert!(best_seen, "best.json must be written before the diagnostics");
+    assert!(
+        best_seen,
+        "best.json and journal.jsonl must be written before the diagnostics"
+    );
 
     // From the end: 64 held-out predictive reads, two clone and two parent
     // scan batches, then 64 training predictive reads.

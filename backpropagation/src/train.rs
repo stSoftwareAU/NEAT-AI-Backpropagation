@@ -457,10 +457,11 @@ pub struct TrainRequest<'a> {
     pub target_error: Option<f64>,
     /// Optional NEAT-AI `traceStore` directory (issue #78).
     ///
-    /// When set, every epoch that judged a candidate writes a `CreatureTrace`: an epoch that lowered
-    /// the best MSE lands on [`BEST_TRACE_FILE`] beside `best.json`, and one
-    /// that did not lands in `<store>/failed/epoch-<N>.json` — the same
-    /// failed-candidate store NEAT-AI's TypeScript trainer writes.
+    /// When set, every epoch that judged a candidate writes a `CreatureTrace`:
+    /// an epoch that lowered the best MSE lands on [`BEST_TRACE_FILE`] beside
+    /// `best.json`, and one that did not lands in
+    /// `<store>/failed/epoch-<N>.json` — the same failed-candidate store
+    /// NEAT-AI's TypeScript trainer writes.
     pub trace_store: Option<&'a Path>,
     /// Variational controls (#248). Anything unset is drawn, so
     /// [`VariationalOptions::ordinary`] asks for the ordinary trainer.
@@ -917,6 +918,10 @@ fn reached_target_error(target_error: Option<f64>, best: &ErrorMeasure) -> bool 
 /// window. A ladder rung or scorer-judged candidate cut short is never judged,
 /// so the incumbent is kept. `baseline` and `best` are `Full` unless a timeout
 /// intervened.
+///
+/// The post-training variational diagnostics are the exception: an expired
+/// deadline skips them, records why in `diagnosticsSkipped` (#248) and leaves
+/// the status as it was.
 pub fn run_train_until(
     req: TrainRequest<'_>,
     deadline: Option<&Deadline<'_>>,
@@ -1711,10 +1716,25 @@ pub fn run_train_until(
     // Refuses (and writes nothing) if the width drifted or is < 1 (#92).
     let best_json = serialize_creature_with_meta(&incumbent, &meta, width)?;
     fs::write(req.output_dir.join("best.json"), &best_json).map_err(|e| e.to_string())?;
+    if let Some(phase) = timeout {
+        let stopped = TrainTimedOutRecord {
+            kind: "timedOut".into(),
+            phase,
+            completed_epochs,
+            weights_changed: accepted_epochs > 0,
+            deadline_epoch_ms: deadline
+                .map(Deadline::epoch_ms)
+                .ok_or("internal: timeout recorded without a deadline")?,
+        };
+        journal.push_str(&serde_json::to_string(&stopped).map_err(|e| e.to_string())?);
+        journal.push('\n');
+    }
+    fs::write(&journal_path, journal).map_err(|e| e.to_string())?;
 
-    // Diagnostics only, after `best.json` so that an expiring host cannot lose
-    // it: nothing here changes `timeout` or the creature, and an ordinary run
-    // without held-out data reads neither the clock nor the corpus.
+    // Diagnostics only, after `best.json` and the journal so that an expiring
+    // host cannot lose them: nothing here changes `timeout`, the journal or the
+    // creature, and an ordinary run without held-out data reads neither the
+    // clock nor the corpus.
     let posterior = variational
         .as_ref()
         .filter(|_| mode == VariationalMode::Variational);
@@ -1759,20 +1779,6 @@ pub fn run_train_until(
     record.elapsed_ms = elapsed_ms();
     record.process_peak_rss_kb = process_peak_rss_kb();
     record.write(req.output_dir)?;
-    if let Some(phase) = timeout {
-        let stopped = TrainTimedOutRecord {
-            kind: "timedOut".into(),
-            phase,
-            completed_epochs,
-            weights_changed: accepted_epochs > 0,
-            deadline_epoch_ms: deadline
-                .map(Deadline::epoch_ms)
-                .ok_or("internal: timeout recorded without a deadline")?,
-        };
-        journal.push_str(&serde_json::to_string(&stopped).map_err(|e| e.to_string())?);
-        journal.push('\n');
-    }
-    fs::write(&journal_path, journal).map_err(|e| e.to_string())?;
 
     let status = match timeout {
         Some(phase) => TrainStatus::TimedOut {
