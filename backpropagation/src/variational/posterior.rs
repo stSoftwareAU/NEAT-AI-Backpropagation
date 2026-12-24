@@ -20,7 +20,7 @@
 use rand::Rng;
 
 /// Smallest posterior standard deviation.
-const MIN_SCALE: f64 = 1e-12;
+pub(crate) const MIN_SCALE: f64 = 1e-12;
 
 /// `ln(1 + eˣ)`, stable for large `|x|`.
 pub fn softplus(x: f64) -> f64 {

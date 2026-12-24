@@ -77,8 +77,9 @@ impl CreatureMeta {
         }
     }
 
-    /// Prepend a variational run's provenance, keeping inherited entries (the
-    /// newest 16 in all).
+    /// Prepend a variational run's provenance. No inherited entry is dropped:
+    /// the newest 16 are kept in full and older ones are reduced to their run
+    /// ID. An entry that is not one of ours stays verbatim.
     pub fn record_variational_run(&mut self, entry: &str) {
         let inherited = self
             .tags
@@ -87,7 +88,11 @@ impl CreatureMeta {
             .map(|t| t.value.clone());
         let history: Vec<&str> = std::iter::once(entry)
             .chain(inherited.iter().flat_map(|v| v.split(" | ")))
-            .take(VARIATIONAL_HISTORY)
+            .enumerate()
+            .map(|(i, entry)| match entry.split_once(' ') {
+                Some((id, _)) if i >= VARIATIONAL_HISTORY && is_run_id(id) => id,
+                _ => entry,
+            })
             .collect();
         self.upsert(VARIATIONAL_TAG, history.join(" | "));
     }
@@ -101,6 +106,12 @@ impl CreatureMeta {
         self.upsert("error", format!("{}", progress.error));
         self.upsert("backpropagation", backprop_progress_message(progress));
     }
+}
+
+/// `vb1-` and 16 hex digits.
+fn is_run_id(text: &str) -> bool {
+    text.strip_prefix("vb1-")
+        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Fields for the run-level backpropagation check-in summary.
@@ -280,20 +291,34 @@ mod tests {
     }
 
     #[test]
-    fn variational_provenance_is_prepended_preserved_and_bounded() {
+    fn variational_provenance_is_prepended_preserved_and_compacted() {
         let mut meta = CreatureMeta::from_creature_json(TINY_TAGGED);
         let others = meta.tags.clone();
-        meta.record_variational_run("run-0");
-        meta.record_variational_run("run-1");
+        meta.record_variational_run("someone else's note");
+        meta.record_variational_run("vb1-000000000000000a mode=jitter");
         let value = |m: &CreatureMeta| m.tags.last().unwrap().value.clone();
-        assert_eq!(value(&meta), "run-1 | run-0");
-        for i in 2..20 {
-            meta.record_variational_run(&format!("run-{i}"));
+        assert_eq!(
+            value(&meta),
+            "vb1-000000000000000a mode=jitter | someone else's note"
+        );
+        for i in 11..30 {
+            meta.record_variational_run(&format!("vb1-{i:016x} mode=jitter"));
         }
         let text = value(&meta);
         let entries: Vec<&str> = text.split(" | ").collect();
-        assert_eq!(entries.len(), 16);
-        assert_eq!((entries[0], entries[15]), ("run-19", "run-4"));
+        assert_eq!(entries.len(), 21);
+        assert_eq!(entries[0], "vb1-000000000000001d mode=jitter");
+        assert_eq!(entries[15], "vb1-000000000000000e mode=jitter");
+        assert_eq!(
+            entries[16..],
+            [
+                "vb1-000000000000000d",
+                "vb1-000000000000000c",
+                "vb1-000000000000000b",
+                "vb1-000000000000000a",
+                "someone else's note",
+            ]
+        );
         assert_eq!(meta.tags[..others.len()], others[..]);
     }
 

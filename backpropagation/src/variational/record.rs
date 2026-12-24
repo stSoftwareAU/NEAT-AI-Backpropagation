@@ -174,8 +174,11 @@ pub struct VariationalRunRecord {
     pub predictive: Option<PredictiveReport>,
     /// Held-out evaluation.
     pub held_out: Option<HeldOutReport>,
-    /// Which diagnostics the deadline cut or stopped from starting, and why.
+    /// Which diagnostics the deadline or the memory limit skipped, and why.
     pub diagnostics_skipped: Option<String>,
+    /// Run options the effective mode does not use; empty for ordinary.
+    #[serde(default)]
+    pub unused_run_options: Vec<String>,
 }
 
 /// What is known when a run starts.
@@ -202,8 +205,6 @@ pub struct FinishArgs {
     pub status: RunStatus,
     /// Where the deadline was observed.
     pub timeout_phase: Option<TimeoutPhase>,
-    /// Wall-clock duration.
-    pub elapsed_ms: u64,
     /// Candidates attempted.
     pub attempts: u64,
     /// Epochs accepted.
@@ -271,7 +272,7 @@ impl VariationalRunRecord {
     /// `run_id` hashes the experiment and crate versions, the run seed, the
     /// effective setting values (mode, the six values and the experiment seed,
     /// never where they came from), [`RunStart::run_options`], the creature
-    /// text, the corpus fingerprint and the record budget. The deadline,
+    /// text, the corpus fingerprint, the epoch count and the record budget. The deadline,
     /// output directory, scorer path, trace store and held-out directory are
     /// left out.
     pub fn new(start: RunStart<'_>) -> Self {
@@ -354,15 +355,15 @@ impl VariationalRunRecord {
             predictive: None,
             held_out: None,
             diagnostics_skipped: None,
+            unused_run_options: Vec::new(),
         }
     }
 
-    /// Fill in the totals and derive the outcome.
+    /// Fill in the totals and derive the outcome. The caller sets `elapsed_ms`
+    /// and `process_peak_rss_kb` once its diagnostics are done.
     pub fn finish(&mut self, args: FinishArgs) {
         self.status = args.status;
         self.timeout_phase = args.timeout_phase;
-        self.elapsed_ms = args.elapsed_ms;
-        self.process_peak_rss_kb = process_peak_rss_kb();
         self.attempts = args.attempts;
         self.accepted_epochs = args.accepted_epochs;
         self.completed_epochs = args.completed_epochs;
@@ -483,7 +484,6 @@ mod tests {
             r.finish(FinishArgs {
                 status: RunStatus::Completed,
                 timeout_phase: None,
-                elapsed_ms: 1,
                 attempts,
                 accepted_epochs,
                 completed_epochs: attempts,

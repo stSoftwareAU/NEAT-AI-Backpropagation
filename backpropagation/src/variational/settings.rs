@@ -4,6 +4,7 @@
 //! a seeded stream. Every setting is always drawn, in a fixed order, so
 //! overriding one never shifts another.
 
+use crate::variational::posterior::MIN_SCALE;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -92,7 +93,7 @@ pub struct VariationalOptions {
     /// Prior standard deviation about the parent weight, in (0, 1000].
     #[arg(long = "variational-prior-scale")]
     pub prior_scale: Option<f64>,
-    /// Initial posterior standard deviation, in (0, 1000].
+    /// Initial posterior standard deviation, in [1e-12, 1000].
     #[arg(long = "variational-posterior-scale")]
     pub posterior_scale: Option<f64>,
     /// KL strength, in [0, 1000000]; 0 removes the KL term.
@@ -101,7 +102,8 @@ pub struct VariationalOptions {
     /// Monte Carlo weight samples per minibatch, 1 to 64.
     #[arg(long = "variational-samples")]
     pub samples: Option<u32>,
-    /// Cap on trainable weights, 1 to 1000000.
+    /// Cap on trainable weights, 1 to 1000000. An explicit trainable fraction
+    /// raises a drawn cap.
     #[arg(long = "variational-max-weights")]
     pub max_weights: Option<usize>,
     /// Experiment seed; overrides the run seed.
@@ -284,8 +286,8 @@ pub fn resolve_settings(
     check(
         "posteriorScale",
         options.posterior_scale,
-        scale,
-        "(0, 1000]",
+        |v| (MIN_SCALE..=1000.0).contains(&v),
+        "[1e-12, 1000]",
     )?;
     check(
         "klStrength",
@@ -469,8 +471,8 @@ mod tests {
             (
                 "posteriorScale",
                 |o, v| o.posterior_scale = Some(v),
-                &[-1.0, f64::INFINITY, f64::NAN],
-                1e-9,
+                &[-1.0, 0.0, 9e-13, f64::INFINITY, f64::NAN],
+                1e-12,
             ),
             (
                 "klStrength",
@@ -483,6 +485,7 @@ mod tests {
             let range = match name {
                 "trainableFraction" => "(0, 1]",
                 "klStrength" => "[0, 1000000]",
+                "posteriorScale" => "[1e-12, 1000]",
                 _ => "(0, 1000]",
             };
             let mut options = VariationalOptions::ordinary();

@@ -156,7 +156,7 @@ const char *neat_backprop_capabilities(void);
  *       "mode": null,              // ordinary | variational | jitter | pointEstimate
  *       "trainableFraction": null, // (0, 1]
  *       "priorScale": null,        // (0, 1000]
- *       "posteriorScale": null,    // (0, 1000]
+ *       "posteriorScale": null,    // [1e-12, 1000]
  *       "klStrength": null,        // [0, 1000000]
  *       "samples": null,           // 1..64
  *       "maxWeights": null,        // 1..1000000; an explicit
@@ -192,7 +192,8 @@ const char *neat_backprop_capabilities(void);
  *     "baselineMeasure": { "kind": "full", "mse": 0.0, "records": 0 },
  *     "bestMeasure": { "kind": "full", "mse": 0.0, "records": 0 },
  *     "acceptedEpochs": 0,
- *     "completedEpochs": 1,        // journalled non-partial epochs, even if rejected
+ *     "completedEpochs": 1,        // journalled non-partial epochs that judged a
+ *                                  // candidate, even if rejected
  *     "epochs": 1,
  *     "timedOut": false,
  *     "timeout": null,  // or {"phase": "start", "completedEpochs": 0,

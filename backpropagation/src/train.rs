@@ -307,8 +307,9 @@ pub struct TrainTimedOutRecord {
     pub kind: String,
     /// The step at which expiry was observed.
     pub phase: TimeoutPhase,
-    /// Journalled non-partial epochs, including one whose backtracking search
-    /// the deadline cut short.
+    /// Journalled non-partial epochs that judged a candidate (not
+    /// `nonFiniteEpoch` lines), including one whose backtracking search the
+    /// deadline cut short.
     pub completed_epochs: u64,
     /// Whether at least one epoch (full or partial) was accepted.
     pub weights_changed: bool,
@@ -326,8 +327,9 @@ pub enum TrainStatus {
     TimedOut {
         /// The step at which expiry was observed.
         phase: TimeoutPhase,
-        /// Journalled non-partial epochs, including one whose backtracking
-        /// search the deadline cut short.
+        /// Journalled non-partial epochs that judged a candidate (not
+        /// `nonFiniteEpoch` lines), including one whose backtracking search
+        /// the deadline cut short.
         completed_epochs: u64,
         /// Whether at least one epoch (full or partial) was accepted.
         weights_changed: bool,
@@ -353,7 +355,8 @@ pub struct TrainResult {
     pub best: ErrorMeasure,
     /// Epochs that accepted an apply.
     pub accepted_epochs: u64,
-    /// Journalled non-partial epochs, including a rejected epoch.
+    /// Journalled non-partial epochs that judged a candidate (not
+    /// `nonFiniteEpoch` lines), including a rejected one.
     pub completed_epochs: u64,
     /// Optional baseline scorer result.
     pub baseline_score: Option<ScoreResult>,
@@ -547,6 +550,69 @@ fn run_options(req: &TrainRequest<'_>) -> String {
     )
 }
 
+/// The run options a non-ordinary mode does not use, by name.
+fn unused_run_options(req: &TrainRequest<'_>, mode: VariationalMode) -> Vec<String> {
+    if mode == VariationalMode::Ordinary {
+        return Vec::new();
+    }
+    // Destructured so that a new field has to be placed here.
+    let BackpropConfig {
+        // The rate and its schedule: see `learningRate` below.
+        learning_rate: _,
+        initial_learning_rate,
+        learning_rate_strategy: _,
+        learning_rate_decay: _,
+        generations: _,
+        maximum_bias_adjustment_scale: _,
+        maximum_weight_adjustment_scale: _,
+        limit_bias_scale: _,
+        limit_weight_scale: _,
+        plank_constant: _,
+        disable_bias_adjustment: _,
+        disable_weight_adjustment: _,
+        l1_bias_decay: _,
+        l2_bias_decay: _,
+        l1_weight_decay: _,
+        l2_weight_decay: _,
+        sparse_ratio: _,
+        // The run's own `disableRandomSamples` picks the sample; this copy
+        // only stops an ordinary run early.
+        disable_random_samples: _,
+        normalise_gradients: _,
+        training_mutation_rate: _,
+    } = req.config;
+    let ApplyOptions {
+        step_scale: _,
+        outputs_only: _,
+        hidden_only: _,
+    } = req.apply;
+    let mut unused = vec![
+        "stepScale",
+        "maxBacktracks",
+        "maximumBiasAdjustmentScale",
+        "maximumWeightAdjustmentScale",
+        "limitBiasScale",
+        "limitWeightScale",
+        "generations",
+        "plankConstant (only the reported update statistics use it)",
+        "disableBiasAdjustment",
+        "disableWeightAdjustment",
+        "l1BiasDecay",
+        "l2BiasDecay",
+        "l1WeightDecay",
+        "l2WeightDecay",
+        "sparseRatio",
+        "normaliseGradients",
+        "trainingMutationRate",
+    ];
+    if mode == VariationalMode::Jitter {
+        unused.extend(["learningRate", "learningRateStrategy", "learningRateDecay"]);
+    } else if *initial_learning_rate != 0.0 {
+        unused.push("learningRate (only its schedule, or zero, has an effect)");
+    }
+    unused.into_iter().map(String::from).collect()
+}
+
 /// The experiment for a non-ordinary mode. A creature it cannot train forces a
 /// drawn mode back to ordinary and refuses an explicit one.
 fn build_variational_run(
@@ -574,6 +640,7 @@ fn build_variational_run(
         posterior_scale: settings.posterior_scale.value,
         kl_strength: settings.kl_strength.value,
         samples: settings.samples.value,
+        samples_drawn: settings.samples.source == SettingSource::Drawn,
         seed: settings.seed,
         outputs_only: apply.outputs_only,
         hidden_only: apply.hidden_only,
@@ -581,6 +648,14 @@ fn build_variational_run(
     match VariationalRun::new(incumbent, &plan) {
         Ok(run) => {
             let trained = run.coverage().trainable_weights;
+            if mode == VariationalMode::Variational && run.samples() < settings.samples.value {
+                settings.samples.note = Some(format!(
+                    "drew {}; lowered to stay within the memory limit",
+                    settings.samples.value
+                ));
+                settings.samples.value = run.samples();
+                settings.samples.source = SettingSource::Constrained;
+            }
             if raise && trained > drawn_cap {
                 settings.max_weights.value = trained;
                 settings.max_weights.source = SettingSource::Constrained;
@@ -1005,6 +1080,7 @@ pub fn run_train_until(
         },
         run_options: run_options(&req),
     });
+    record.unused_run_options = unused_run_options(&req, mode);
     record.write(req.output_dir)?;
     let mut attempts = 0u64;
     let mut scorer_runs = 0u64;
@@ -1128,11 +1204,8 @@ pub fn run_train_until(
         let mut proposal: Option<Box<EpochProposal>> = None;
         let (report, partial_epoch) = if let Some(run) = &mut variational {
             let initial = req.config.initial_learning_rate;
-            let rate = if lr.is_finite() && initial.is_finite() && initial > 0.0 {
-                lr / initial
-            } else {
-                1.0
-            };
+            // A non-finite rate is left to the epoch's non-finite rollback.
+            let rate = if initial == 0.0 { 0.0 } else { lr / initial };
             match run.epoch(
                 &incumbent,
                 req.training_data,
@@ -1692,7 +1765,6 @@ pub fn run_train_until(
 
     record.coverage = variational.as_ref().map(|run| run.coverage().clone());
     record.usage = variational.as_ref().map(|run| run.usage().clone());
-    let elapsed_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     record.finish(FinishArgs {
         status: if timeout.is_some() {
             RunStatus::TimedOut
@@ -1700,7 +1772,6 @@ pub fn run_train_until(
             RunStatus::Completed
         },
         timeout_phase: timeout,
-        elapsed_ms: elapsed_ms(),
         attempts,
         accepted_epochs,
         completed_epochs,
@@ -1739,7 +1810,16 @@ pub fn run_train_until(
         .as_ref()
         .filter(|_| mode == VariationalMode::Variational);
     let mut skipped = Vec::new();
-    if let Some(run) = posterior {
+    let mut over_memory = Vec::new();
+    // A report over the memory limit is not attempted.
+    let fits = posterior.filter(|run| run.predictive_fits(PREDICTIVE_SAMPLES));
+    if posterior.is_some() && fits.is_none() {
+        over_memory.push("posterior predictive");
+        if req.variational.held_out.is_some() {
+            over_memory.push("held-out posterior predictive");
+        }
+    }
+    if let Some(run) = fits {
         if timeout.is_none() {
             record.predictive = run.predictive(
                 &incumbent,
@@ -1757,26 +1837,28 @@ pub fn run_train_until(
     }
     if let (Some(dir), Some(parent)) = (&req.variational.held_out, &parent) {
         if timeout.is_none() {
-            record.held_out =
-                evaluate_held_out(dir, measure, parent, &incumbent, posterior, deadline)?;
+            record.held_out = evaluate_held_out(dir, measure, parent, &incumbent, fits, deadline)?;
         }
         match &record.held_out {
             None => skipped.push("held-out evaluation"),
-            Some(report) if posterior.is_some() && report.predictive.is_none() => {
+            Some(report) if fits.is_some() && report.predictive.is_none() => {
                 skipped.push("held-out posterior predictive");
             }
             Some(_) => {}
         }
     }
-    record.diagnostics_skipped = (!skipped.is_empty()).then(|| {
-        let why = if timeout.is_some() {
-            "run timed out"
-        } else {
-            "deadline expired"
-        };
-        format!("{why}: skipped {}", skipped.join(", "))
-    });
-    record.elapsed_ms = elapsed_ms();
+    let why = if timeout.is_some() {
+        "run timed out"
+    } else {
+        "deadline expired"
+    };
+    let reasons: Vec<String> = [(why, skipped), ("memory limit", over_memory)]
+        .into_iter()
+        .filter(|(_, what)| !what.is_empty())
+        .map(|(why, what)| format!("{why}: skipped {}", what.join(", ")))
+        .collect();
+    record.diagnostics_skipped = (!reasons.is_empty()).then(|| reasons.join("; "));
+    record.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     record.process_peak_rss_kb = process_peak_rss_kb();
     record.write(req.output_dir)?;
 

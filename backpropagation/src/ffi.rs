@@ -402,7 +402,8 @@ impl From<ErrorMeasure> for MeasureReport {
 pub struct TimeoutReport {
     /// The trainer step at which expiry was observed.
     pub phase: TimeoutPhase,
-    /// Journalled non-partial epochs completed before the deadline.
+    /// Journalled non-partial epochs that judged a candidate (not
+    /// `nonFiniteEpoch` lines) before the deadline.
     pub completed_epochs: u64,
     /// Whether at least one epoch, full or partial, was accepted.
     pub weights_changed: bool,
@@ -459,7 +460,8 @@ pub struct TrainAbiResponse {
     pub timed_out: bool,
     /// Where and how the deadline cut the run short; `null` when it completed.
     pub timeout: Option<TimeoutReport>,
-    /// Journalled non-partial epochs, including rejected epochs and one whose
+    /// Journalled non-partial epochs that judged a candidate (not
+    /// `nonFiniteEpoch` lines), including rejected ones and one whose
     /// backtracking search was cut short by a deadline.
     pub completed_epochs: u64,
 }

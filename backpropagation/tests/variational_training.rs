@@ -147,6 +147,7 @@ struct Knobs<'a> {
     ladder: &'a [f64],
     trust_region: TrustRegion,
     disable_random_samples: bool,
+    disable_weight_adjustment: bool,
     target_error: Option<f64>,
 }
 
@@ -163,6 +164,7 @@ impl<'a> Knobs<'a> {
             ladder: &[],
             trust_region: TrustRegion::default(),
             disable_random_samples: false,
+            disable_weight_adjustment: false,
             target_error: None,
         }
     }
@@ -177,6 +179,7 @@ fn train_within(
         learning_rate: 1.0,
         initial_learning_rate: 1.0,
         disable_random_samples: knobs.disable_random_samples,
+        disable_weight_adjustment: knobs.disable_weight_adjustment,
         ..BackpropConfig::default()
     };
     run_train_until(
@@ -672,7 +675,7 @@ fn a_conflict_refuses_an_explicit_mode_and_constrains_a_drawn_one() {
     let seed = seed_drawing(|s| s.mode.value == VariationalMode::Variational);
 
     type Set<'a> = Box<dyn Fn(&mut Knobs<'a>) + 'a>;
-    let cases: [(&str, &Fixture, Set<'_>); 4] = [
+    let cases: [(&str, &Fixture, Set<'_>); 5] = [
         (
             "step-scale ladder",
             &plain,
@@ -693,6 +696,11 @@ fn a_conflict_refuses_an_explicit_mode_and_constrains_a_drawn_one() {
             Box::new(|k| k.cost = TrainCost::Mae),
         ),
         ("no eligible weights", &fully_frozen, Box::new(|_| {})),
+        (
+            "disableWeightAdjustment leaves nothing to train",
+            &plain,
+            Box::new(|k| k.disable_weight_adjustment = true),
+        ),
     ];
     for (reason, fixture, set) in &cases {
         let mut knobs = Knobs::new("explicit", explicit(VariationalMode::Variational));
@@ -762,7 +770,14 @@ fn held_out_data_is_reported_and_never_changes_the_result() {
 fn a_misaligned_or_empty_held_out_file_is_refused_before_training() {
     let fixture = Fixture::new();
     // A record is two inputs and one output: twelve bytes.
-    for (name, bytes) in [("odd", 13), ("zero", 0)] {
+    for (name, bytes, refusal) in [
+        (
+            "odd",
+            13,
+            "has size 13 bytes which is not a multiple of record size 12",
+        ),
+        ("zero", 0, "holds no records"),
+    ] {
         let held = fixture.path(name);
         write_records(&held, 5);
         fs::write(held.join("7.bin"), vec![0u8; bytes]).unwrap();
@@ -770,7 +785,7 @@ fn a_misaligned_or_empty_held_out_file_is_refused_before_training() {
         options.held_out = Some(held);
         let out = format!("{name}-out");
         let err = train(&fixture, Knobs::new(&out, options)).unwrap_err();
-        assert!(err.contains("7.bin"), "{err}");
+        assert!(err.contains("7.bin") && err.contains(refusal), "{err}");
         assert!(!fixture.path(&out).join("best.json").exists());
         assert!(!fixture.path(&out).join("journal.jsonl").exists());
     }
@@ -1107,4 +1122,106 @@ fn an_explicit_fraction_raises_a_drawn_cap_and_no_other() {
     assert_eq!(record["coverage"]["trainableWeights"], drawn);
     assert_eq!(record["coverage"]["limitedByMaxWeights"], true);
     assert_eq!(record["settings"]["maxWeights"]["source"], "drawn");
+}
+
+#[test]
+fn a_zero_learning_rate_moves_nothing() {
+    let fixture = Fixture::new();
+    for (out, mode) in [("v", "variational"), ("p", "point-estimate")] {
+        let args = [
+            "--seed",
+            "7",
+            "--learning-rate",
+            "0",
+            "--variational-mode",
+            mode,
+        ];
+        let (record, best, _) = cli_ok(&fixture, out, &args);
+        assert_eq!(record["acceptedEpochs"], 0, "{mode}");
+        assert_eq!(record["completedEpochs"], 1, "{mode}");
+        let best = parse_creature_json(&best).unwrap();
+        assert_eq!(weights(&best), weights(&source()), "{mode}");
+    }
+}
+
+#[test]
+fn the_record_names_the_run_options_a_mode_does_not_use() {
+    let fixture = Fixture::new();
+    let unused = |mode| {
+        let out = format!("{mode}");
+        let result = train(&fixture, Knobs::new(&out, explicit(mode))).unwrap();
+        result.variational.unused_run_options
+    };
+    assert!(unused(VariationalMode::Ordinary).is_empty());
+    let fitted = unused(VariationalMode::Variational);
+    for name in [
+        "stepScale",
+        "maxBacktracks",
+        "maximumWeightAdjustmentScale",
+        "sparseRatio",
+        "learningRate (only its schedule, or zero, has an effect)",
+    ] {
+        assert!(fitted.iter().any(|n| n == name), "{name}: {fitted:?}");
+    }
+    let jitter = unused(VariationalMode::Jitter);
+    assert!(jitter.iter().any(|n| n == "learningRate"), "{jitter:?}");
+}
+
+#[test]
+fn an_unseeded_capped_run_replays_from_its_two_seeds() {
+    let fixture = Fixture::new();
+    let mode = [
+        "--variational-mode",
+        "variational",
+        "--max-records",
+        "40",
+        "--learning-rate",
+        "1.0",
+    ];
+    let (first, first_best, _) = cli_ok(&fixture, "a", &mode);
+    let run_seed = first["runSeed"].to_string();
+    let seed = first["settings"]["seed"].to_string();
+    let mut args = mode.to_vec();
+    args.extend(["--seed", &run_seed, "--variational-seed", &seed]);
+    let flags = [
+        ("--variational-trainable-fraction", "trainableFraction"),
+        ("--variational-prior-scale", "priorScale"),
+        ("--variational-posterior-scale", "posteriorScale"),
+        ("--variational-kl-strength", "klStrength"),
+        ("--variational-samples", "samples"),
+        ("--variational-max-weights", "maxWeights"),
+    ];
+    let recorded = flags.map(|(_, name)| first["settings"][name]["value"].to_string());
+    for ((flag, _), value) in flags.iter().zip(&recorded) {
+        args.extend([*flag, value.as_str()]);
+    }
+    let (second, second_best, _) = cli_ok(&fixture, "b", &args);
+    assert_eq!(first["settings"]["seedSource"], "drawn");
+    assert_eq!(second["runId"], first["runId"]);
+    assert_eq!(
+        weights(&parse_creature_json(&second_best).unwrap()),
+        weights(&parse_creature_json(&first_best).unwrap())
+    );
+}
+
+#[test]
+fn an_io_error_in_the_diagnostics_fails_the_run_and_keeps_the_result() {
+    let fixture = Fixture::new();
+    let held = fixture.path("held");
+    write_records(&held, 5);
+    let best = fixture.path("out/best.json");
+    let journal = fixture.path("out/journal.jsonl");
+    let deadline = Deadline::with_clock(u64::MAX, || {
+        if best.exists() && journal.exists() && held.exists() {
+            fs::remove_dir_all(&held).unwrap();
+        }
+        0
+    });
+    let mut options = explicit(VariationalMode::Variational);
+    options.held_out = Some(held.clone());
+    let err = train_within(&fixture, Knobs::new("out", options), Some(&deadline)).unwrap_err();
+    assert_eq!(err, "MSE: no training records scored");
+    assert!(best.exists() && journal.exists());
+    let record = read_json(&fixture.path("out/variational-run.json"));
+    assert_eq!(record["status"], "incomplete");
 }

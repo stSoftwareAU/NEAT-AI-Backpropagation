@@ -440,7 +440,7 @@ cargo run -p neat_ai_backpropagation --release -- train \
 | `--variational-mode` | `ordinary`, `variational`, `jitter`, `point-estimate` | `ordinary` 3 : `variational` 1 |
 | `--variational-trainable-fraction` | (0, 1] | `0.1`, `0.25`, `1.0` |
 | `--variational-prior-scale` | (0, 1000] | `0.05`, `0.2`, `1.0` |
-| `--variational-posterior-scale` | (0, 1000] | `0.001`, `0.005`, `0.02` |
+| `--variational-posterior-scale` | [1e-12, 1000] | `0.001`, `0.005`, `0.02` |
 | `--variational-kl-strength` | [0, 1000000] | `0.01`, `0.1`, `1.0` |
 | `--variational-samples` | 1 to 64 | `1`, `2`, `4` |
 | `--variational-max-weights` | 1 to 1000000 | `1024`, `4096` |
@@ -465,8 +465,8 @@ each a non-zero whole number of records.
   `"variational":{"mode":"ordinary"}`. `best.json` and `journal.jsonl` are then
   byte-identical to the trainer without the experiment; `variational-run.json`
   is the only extra file.
-- **Replay** by passing the recorded seed and setting values with the same
-  creature, data and run flags.
+- **Replay** with `--seed <runSeed> --variational-seed <settings.seed>` plus
+  the recorded setting values, and the same creature, data and run flags.
 - **Replay identity** (`runId`) hashes the experiment and crate versions, the
   run seed, the effective setting values and experiment seed (not their
   sources), the backprop config, apply options, trust region, ladder,
@@ -526,8 +526,23 @@ flowchart TD
 - The step-scale ladder, a trust-region budget, cost `MAE` or no eligible
   weight cannot run it. A drawn mode is then recorded as `constrained` to
   `ordinary`; an explicit non-ordinary mode is refused.
-- `--step-scale`, `--max-backtracks` and the adjustment clamps have no effect.
-  `--learning-rate-strategy` only scales the step relative to the initial rate.
+- A non-ordinary mode does not use `stepScale`, `maxBacktracks`, the
+  adjustment and limit clamps, `generations`, `plankConstant` (bar the reported
+  update statistics), `disableBiasAdjustment`, `disableWeightAdjustment` (the
+  chosen weights still move), the L1/L2 decays, `sparseRatio`,
+  `normaliseGradients` or `trainingMutationRate`. The learning rate only counts
+  through its schedule relative to the initial rate; an initial rate of 0 moves
+  nothing. `jitter` ignores the rate altogether. `unusedRunOptions` in the run
+  record lists them.
+- The estimated memory of a training epoch may not exceed 1 GiB
+  (`MEMORY_LIMIT_BYTES`): the posterior and optimiser state twice, the minibatch
+  arrays and the compiled networks held at once (16 bytes a synapse, 192 a
+  neuron; one network for `point-estimate` and `jitter`, `samples` for
+  `variational`). Over it, drawn `samples` are lowered to fit and recorded as
+  `constrained`; explicit `samples`, or not even one sample fitting, cannot run
+  (a drawn mode is constrained to `ordinary`, an explicit one refused). A
+  posterior predictive report holds 17 networks and is skipped, with a memory
+  reason in `diagnosticsSkipped`, when it would exceed the limit.
 - Trace-store traces hold no accumulated learning for these epochs.
 
 #### Run record and provenance
@@ -547,11 +562,13 @@ run's file in place.
 | `outcome` | `noCandidate`, `rejected`, `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
 | `verifiedWinner` | `rust_scorer` over the full corpus, for both parent and exported clone, gained at least `1e-6` |
 | `heldOut`, `predictive` | Diagnostics; never used to fit or accept |
-| `diagnosticsSkipped` | Which diagnostics the deadline or a timeout skipped, else `null` |
+| `diagnosticsSkipped` | Which diagnostics the deadline, a timeout or the memory limit skipped, else `null` |
+| `unusedRunOptions` | Run options the effective mode does not use; empty for `ordinary` |
+| `usage.estimatedPeakBytes`, `usage.memoryLimitBytes` | The training-epoch memory estimate and its limit |
 | `usage.posteriorBytes`, `usage.minibatchBytes` | Posterior and optimiser state; per-sample weights, gradients and noise of a minibatch: samples × (2 × total weights + trainable) × 8 (one sample for `point-estimate`, 0 for `jitter`) |
 
-`minibatchBytes` excludes compiled networks, which `processPeakRssKb` covers,
-and `maxWeights` does not bound it.
+`minibatchBytes` excludes compiled networks. The 1 GiB limit under
+[Limits](#limits) covers both; `processPeakRssKb` is what the process used.
 
 `best.json` and `journal.jsonl` are written before the diagnostics. An I/O
 error in them fails the run, leaving both on disk and the record `incomplete`.
@@ -560,7 +577,8 @@ error in them fails the run, leaving both on disk and the record `incomplete`.
 file names and sizes only, not contents.
 
 When an accepted epoch came from any non-ordinary mode, the creature
-gains a `variationalBackpropagation` tag: newest entry first, at most 16. Tags
+gains a `variationalBackpropagation` tag: newest entry first. The newest 16 are
+kept in full and older ones as their run ID only; none is dropped. Tags
 are excluded from the creature `uuid`, so the tag is not part of structural
 identity.
 
@@ -702,6 +720,8 @@ TypeScript trainer snapshots `creature.traceJSON()` whenever an
 iteration makes the network worse, and those snapshots are how a failed
 fine-tune gets diagnosed gene by gene. `train` writes the same wire
 format, so a Rust epoch is as debuggable as a TypeScript one:
+
+Only an epoch that judged a candidate files a trace.
 
 | Epoch outcome | Artifact |
 | ------------- | -------- |
@@ -904,8 +924,8 @@ place of `baseline_mse` and `best_mse`:
 `TimedOut { phase, completed_epochs, weights_changed }`. The `phase` is one of
 `start`, `baselineEvaluation`, `epochStart`, `accumulation`,
 `candidateEvaluation`, `backtracking` or `scoring`. `completed_epochs` counts
-the journalled non-partial epochs, including one whose backtracking search was
-cut short; partial epochs are journalled but not counted. To tell whether a run
+the journalled non-partial epochs that judged a candidate (not
+`nonFiniteEpoch` lines), including one whose backtracking search was cut short; partial epochs are journalled but not counted. To tell whether a run
 timed out, read `TrainResult.status`.
 
 A timed-out run ends `journal.jsonl` with a final line `"kind":"timedOut"`
@@ -940,7 +960,8 @@ Every response and every `train` run carries the new fields:
 - `timedOut` (bool) and `timeout`, which is `null` unless the run timed out.
   Otherwise `timeout` is `{"phase", "completedEpochs", "weightsChanged",
   "deadlineEpochMs"}`.
-- `completedEpochs` counts journalled non-partial epochs, including rejected
+- `completedEpochs` counts journalled non-partial epochs that judged a
+  candidate (not `nonFiniteEpoch` lines), including rejected
   epochs and an epoch whose backtracking was cut short by the deadline. A
   deterministic rejected epoch can stop a run before the requested count.
 - `baselineMeasure` and `bestMeasure`, each one of the kinds below.

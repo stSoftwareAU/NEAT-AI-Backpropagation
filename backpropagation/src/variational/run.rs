@@ -26,6 +26,15 @@ pub const RHO_STEP: f64 = 0.05;
 pub const MIN_MINIBATCH: u64 = 8;
 /// Most optimiser steps in one epoch.
 pub const MAX_STEPS_PER_EPOCH: u64 = 64;
+/// Most memory the estimate of a run's posterior and optimiser state (with the
+/// epoch snapshot), minibatch arrays and compiled networks may reach: 1 GiB.
+pub const MEMORY_LIMIT_BYTES: u64 = 1 << 30;
+/// Compiled bytes per synapse: `SynapseData` (8) and the hot weight and source
+/// arrays (4 + 2), rounded up.
+const NETWORK_SYNAPSE_BYTES: u64 = 16;
+/// Compiled bytes per neuron, inputs included: `NeuronData` (12), activation,
+/// hint and trace slots (~20) and the 32-lane MSE scratch (128), rounded up.
+const NETWORK_NEURON_BYTES: u64 = 192;
 /// Separates the diagnostic noise stream from the training one.
 const PREDICTIVE_SALT: u64 = 0xD6E8_FEB8_6659_FD93;
 
@@ -47,6 +56,8 @@ pub struct VariationalPlan {
     pub kl_strength: f64,
     /// Monte Carlo samples per minibatch (variational only).
     pub samples: u32,
+    /// Whether `samples` was drawn, so the memory limit may lower it.
+    pub samples_drawn: bool,
     /// Experiment seed.
     pub seed: u64,
     /// Only weights into output neurons.
@@ -95,6 +106,11 @@ pub struct RunUsage {
     pub rejected_rollbacks: u64,
     /// Bytes of posterior and optimiser state (the epoch snapshot doubles it).
     pub posterior_bytes: u64,
+    /// Estimated bytes of a training epoch: the state twice (with its
+    /// snapshot), the minibatch arrays and the compiled networks held at once.
+    pub estimated_peak_bytes: u64,
+    /// The limit that estimate is held to.
+    pub memory_limit_bytes: u64,
     /// Bytes of per-sample weights, gradients and noise held during a
     /// minibatch: samples × (2 × total weights + trainable) × 8, with one
     /// sample for a point estimate and 0 for jitter. Excludes the compiled
@@ -154,6 +170,61 @@ struct State {
     adam_rho: Adam,
 }
 
+/// The sizes the memory estimate is made from.
+#[derive(Debug, Clone, Copy)]
+struct Footprint {
+    synapses: u64,
+    /// Neurons, inputs included.
+    neurons: u64,
+    trainable: u64,
+}
+
+impl Footprint {
+    /// One compiled network.
+    fn network(self) -> u64 {
+        self.synapses * NETWORK_SYNAPSE_BYTES + self.neurons * NETWORK_NEURON_BYTES
+    }
+
+    /// Posterior and optimiser state: means, rhos, prior means and two Adam
+    /// moments for two vectors.
+    fn state(self) -> u64 {
+        self.trainable * 7 * size_of::<f64>() as u64
+    }
+
+    /// Weights, gradients and noise of `samples` networks in a minibatch.
+    fn arrays(self, samples: u64) -> u64 {
+        samples * (2 * self.synapses + self.trainable) * size_of::<f64>() as u64
+    }
+
+    /// A training epoch. Jitter (`samples` 0) and a point estimate each count
+    /// one network.
+    fn training(self, samples: u64) -> u64 {
+        2 * self.state() + self.arrays(samples) + samples.max(1) * self.network()
+    }
+
+    /// A predictive report: `samples` draws and the mean-weight network.
+    fn predictive(self, samples: u64) -> u64 {
+        2 * self.state() + (samples + 1) * self.network()
+    }
+}
+
+/// `samples`, lowered to the most that fits `limit` when it was drawn.
+///
+/// # Errors
+/// An explicit count, or not even one sample, over the limit.
+fn fit_samples(limit: u64, size: Footprint, samples: u64, drawn: bool) -> Result<u64, String> {
+    let estimate = size.training(samples);
+    if estimate <= limit {
+        return Ok(samples);
+    }
+    if drawn && let Some(fits) = (1..samples).rev().find(|&s| size.training(s) <= limit) {
+        return Ok(fits);
+    }
+    Err(format!(
+        "variational: estimated memory of {estimate} bytes exceeds the limit of {limit} bytes"
+    ))
+}
+
 /// The sampled networks and gradient sums of one minibatch.
 struct Minibatch {
     eps: Vec<Vec<f64>>,
@@ -179,6 +250,7 @@ enum Pass {
 #[derive(Debug, Clone)]
 pub struct VariationalRun {
     plan: VariationalPlan,
+    size: Footprint,
     trainable: Vec<usize>,
     state: State,
     snapshot: Option<State>,
@@ -197,6 +269,15 @@ impl VariationalRun {
     /// # Errors
     /// An unusable creature, or no eligible weights.
     pub fn new(creature: &CreatureExport, plan: &VariationalPlan) -> Result<Self, String> {
+        Self::within(creature, plan, MEMORY_LIMIT_BYTES)
+    }
+
+    /// [`Self::new`] under a memory limit of `limit` bytes.
+    fn within(
+        creature: &CreatureExport,
+        plan: &VariationalPlan,
+        limit: u64,
+    ) -> Result<Self, String> {
         let gradient = PathwiseGradient::new(creature)?;
         let layout = gradient.layout();
         let outputs = output_uuids(creature);
@@ -249,7 +330,21 @@ impl VariationalRun {
             VariationalMode::PointEstimate => 1,
             _ => plan.samples.max(1) as usize,
         };
-        let held = samples * (2 * coverage.total_weights + count);
+        let size = Footprint {
+            synapses: coverage.total_weights as u64,
+            neurons: (creature.input + creature.neurons.len()) as u64,
+            trainable: count as u64,
+        };
+        let samples = fit_samples(
+            limit,
+            size,
+            samples as u64,
+            plan.mode == VariationalMode::Variational && plan.samples_drawn,
+        )?;
+        let mut plan = *plan;
+        if plan.mode == VariationalMode::Variational {
+            plan.samples = samples as u32;
+        }
 
         let means = eligible
             .iter()
@@ -262,10 +357,11 @@ impl VariationalRun {
                 adam_rho: Adam::new(count),
             },
             snapshot: None,
-            // Means, rhos, prior means and two Adam moments for two vectors.
             usage: RunUsage {
-                posterior_bytes: (count * 7 * size_of::<f64>()) as u64,
-                minibatch_bytes: (held * size_of::<f64>()) as u64,
+                posterior_bytes: size.state(),
+                minibatch_bytes: size.arrays(samples),
+                estimated_peak_bytes: size.training(samples),
+                memory_limit_bytes: limit,
                 ..RunUsage::default()
             },
             noise_variance: None,
@@ -273,7 +369,8 @@ impl VariationalRun {
             step_factor: 1.0,
             noise: StdRng::seed_from_u64(plan.seed ^ NOISE_SALT),
             trainable: eligible,
-            plan: *plan,
+            plan,
+            size,
             gradient,
             coverage,
         })
@@ -282,6 +379,16 @@ impl VariationalRun {
     /// Which weights this run trains.
     pub fn coverage(&self) -> &Coverage {
         &self.coverage
+    }
+
+    /// Monte Carlo samples per minibatch, after the memory limit.
+    pub(crate) fn samples(&self) -> u32 {
+        self.plan.samples
+    }
+
+    /// Whether a predictive report of `samples` draws fits the memory limit.
+    pub(crate) fn predictive_fits(&self, samples: u32) -> bool {
+        self.size.predictive(u64::from(samples)) <= self.usage.memory_limit_bytes
     }
 
     /// What the run has consumed so far.
@@ -735,6 +842,7 @@ mod tests {
             posterior_scale: 0.02,
             kl_strength: 0.1,
             samples: 2,
+            samples_drawn: false,
             seed: 11,
             outputs_only: false,
             hidden_only: false,
@@ -999,6 +1107,16 @@ mod tests {
         assert_eq!(predictive(&run, &parent, &dir), before);
         assert_eq!(run.usage().non_finite_rollbacks, 1);
 
+        // Variational too: the report depends on the means and on `rho`.
+        let mut sampled = started(VariationalMode::Variational, 8);
+        let start = predictive(&sampled, &parent, &dir);
+        let selection = RecordSelection::Prefix(None);
+        let outcome = sampled
+            .epoch(&parent, dir.path(), selection, None, None, f64::INFINITY)
+            .unwrap();
+        assert!(matches!(outcome, VariationalEpoch::NonFinite));
+        assert_eq!(predictive(&sampled, &parent, &dir), start);
+
         let moved = |run: &mut VariationalRun| {
             proposed(epoch(run, &parent, &dir, None)).candidate.synapses[0].weight - 0.5
         };
@@ -1132,14 +1250,75 @@ mod tests {
             assert!(step(Some(&[1.0, 3.0])) < 0.0, "{mode}");
         }
 
-        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
-        let mut batch = run.open_batch(&parent, vec![vec![0.0]]).unwrap().unwrap();
-        let record = TrainingRecord {
-            inputs: vec![1.0],
-            outputs: vec![2.5, -0.5],
+        // Weighted [1, 2] the residuals cancel exactly.
+        let p = VariationalPlan {
+            mode: VariationalMode::PointEstimate,
+            ..plan()
         };
-        assert!(run.add_record(&mut batch, &record, Some(&[1.0, 3.0]), 0.5));
-        // -(1 x 2 + 3 x -1) / (2 outputs x tau2 0.5).
-        assert_eq!(run.averages(&batch).0, [1.0]);
+        let mut run = VariationalRun::new(&parent, &p).unwrap();
+        run.set_likelihood(1.0, 8);
+        let selection = RecordSelection::Prefix(None);
+        let outcome = run
+            .epoch(&parent, dir.path(), selection, Some(&[1.0, 2.0]), None, 1.0)
+            .unwrap();
+        assert_eq!(proposed(outcome).candidate.synapses[0].weight, 0.5);
+    }
+
+    /// 4 synapses, 2 inputs and 2 neurons, all 4 weights trained.
+    const SMALL: Footprint = Footprint {
+        synapses: 4,
+        neurons: 4,
+        trainable: 4,
+    };
+
+    #[test]
+    fn the_memory_estimate_is_the_documented_sum() {
+        // 2 x (4 x 56) + 4 x (8 + 4) x 8 + 4 x (4 x 16 + 4 x 192).
+        assert_eq!(SMALL.training(4), 448 + 384 + 3328);
+        // Jitter: the state and one network.
+        assert_eq!(SMALL.training(0), 448 + 832);
+        assert_eq!(SMALL.predictive(16), 448 + 17 * 832);
+    }
+
+    #[test]
+    fn drawn_samples_are_lowered_and_explicit_ones_refused() {
+        let four = SMALL.training(4);
+        assert_eq!(fit_samples(four, SMALL, 4, false), Ok(4));
+        assert_eq!(fit_samples(four - 1, SMALL, 4, true), Ok(3));
+        let limit = four - 1;
+        assert_eq!(
+            fit_samples(limit, SMALL, 4, false),
+            Err(format!(
+                "variational: estimated memory of {four} bytes exceeds the limit of {limit} bytes"
+            ))
+        );
+        let none = SMALL.training(1) - 1;
+        let err = fit_samples(none, SMALL, 4, true).unwrap_err();
+        assert!(err.contains(&format!("limit of {none} bytes")), "{err}");
+    }
+
+    #[test]
+    fn a_run_applies_its_memory_limit() {
+        let parent = creature(LINEAR);
+        // 1 synapse, 1 input, 1 neuron: state 112, 24 + 400 per sample.
+        let drawn = VariationalPlan {
+            samples: 4,
+            samples_drawn: true,
+            ..plan()
+        };
+        let run = VariationalRun::within(&parent, &drawn, 112 + 2 * 424).unwrap();
+        assert_eq!(run.samples(), 2);
+        assert_eq!(run.usage().estimated_peak_bytes, 960);
+        assert_eq!(run.usage().memory_limit_bytes, 960);
+        // Two draws and the mean network need 112 + 3 x 400.
+        assert!(!run.predictive_fits(2));
+        assert!(run.predictive_fits(1));
+        let explicit = VariationalPlan {
+            samples_drawn: false,
+            ..drawn
+        };
+        assert!(VariationalRun::within(&parent, &explicit, 960).is_err());
+        let run = VariationalRun::new(&parent, &explicit).unwrap();
+        assert_eq!(run.usage().memory_limit_bytes, 1 << 30);
     }
 }
