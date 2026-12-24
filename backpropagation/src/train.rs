@@ -479,6 +479,9 @@ fn variational_conflict(req: &TrainRequest<'_>) -> Option<&'static str> {
         Some("a trust region needs the ordinary trainer")
     } else if !matches!(req.cost, TrainCost::Mse | TrainCost::Rmse) {
         Some("the Gaussian likelihood needs a squared-error cost (MSE or RMSE)")
+    } else if req.config.disable_weight_adjustment {
+        // Weights are all a non-ordinary mode moves.
+        Some("disableWeightAdjustment leaves nothing to train")
     } else {
         None
     }
@@ -569,6 +572,7 @@ fn unused_run_options(req: &TrainRequest<'_>, mode: VariationalMode) -> Vec<Stri
         limit_weight_scale: _,
         plank_constant: _,
         disable_bias_adjustment: _,
+        // A conflict, not an unused option: see `variational_conflict`.
         disable_weight_adjustment: _,
         l1_bias_decay: _,
         l2_bias_decay: _,
@@ -596,7 +600,6 @@ fn unused_run_options(req: &TrainRequest<'_>, mode: VariationalMode) -> Vec<Stri
         "generations",
         "plankConstant (only the reported update statistics use it)",
         "disableBiasAdjustment",
-        "disableWeightAdjustment",
         "l1BiasDecay",
         "l2BiasDecay",
         "l1WeightDecay",

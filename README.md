@@ -523,13 +523,13 @@ flowchart TD
   `--hidden-only`, `IF` condition links, and links into `STEP`, `BIPOLAR` or
   constant neurons. At most `maxWeights` weights are trained.
 - The pathwise gradient is approximate across `IF` branch switches.
-- The step-scale ladder, a trust-region budget, cost `MAE` or no eligible
-  weight cannot run it. A drawn mode is then recorded as `constrained` to
-  `ordinary`; an explicit non-ordinary mode is refused.
+- The step-scale ladder, a trust-region budget, cost `MAE`,
+  `disableWeightAdjustment` or no eligible weight cannot run it. A drawn mode is
+  then recorded as `constrained` to `ordinary`; an explicit non-ordinary mode is
+  refused.
 - A non-ordinary mode does not use `stepScale`, `maxBacktracks`, the
   adjustment and limit clamps, `generations`, `plankConstant` (bar the reported
-  update statistics), `disableBiasAdjustment`, `disableWeightAdjustment` (the
-  chosen weights still move), the L1/L2 decays, `sparseRatio`,
+  update statistics), `disableBiasAdjustment`, the L1/L2 decays, `sparseRatio`,
   `normaliseGradients` or `trainingMutationRate`. The learning rate only counts
   through its schedule relative to the initial rate; an initial rate of 0 moves
   nothing. `jitter` ignores the rate altogether. `unusedRunOptions` in the run
@@ -925,8 +925,9 @@ place of `baseline_mse` and `best_mse`:
 `start`, `baselineEvaluation`, `epochStart`, `accumulation`,
 `candidateEvaluation`, `backtracking` or `scoring`. `completed_epochs` counts
 the journalled non-partial epochs that judged a candidate (not
-`nonFiniteEpoch` lines), including one whose backtracking search was cut short; partial epochs are journalled but not counted. To tell whether a run
-timed out, read `TrainResult.status`.
+`nonFiniteEpoch` lines), including one whose backtracking search was cut short;
+partial epochs are journalled but not counted. To tell whether a run timed out,
+read `TrainResult.status`.
 
 A timed-out run ends `journal.jsonl` with a final line `"kind":"timedOut"`
 carrying the keys `phase`, `completedEpochs`, `weightsChanged` and

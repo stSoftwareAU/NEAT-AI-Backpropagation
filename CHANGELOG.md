@@ -16,17 +16,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   leaves `best.json` and `journal.jsonl` byte-identical to before. Adds the
   `--variational-*` flags and the C ABI `"variational"` object, a matched
   `jitter` noise control, a `point-estimate` (JSON `pointEstimate`) optimiser
-  control, `variational-run.json`, the
-  `variationalBackpropagation` provenance tag, a `variational` capability block
-  and the `variational_benchmark` example. `runId` covers the effective setting
-  values and every run option that shapes the result; an explicit
-  `trainableFraction` raises a drawn `maxWeights`; a non-finite epoch journals
-  a `nonFiniteEpoch` line and still honours `targetError`; held-out data is
-  validated before training; `best.json` and `journal.jsonl` are written before
-  the diagnostics, and `diagnosticsSkipped` says which the deadline cut; `usage` reports
-  `minibatchBytes`, `estimatedPeakBytes` and `memoryLimitBytes` (a 1 GiB
-  limit); `unusedRunOptions` lists what a mode ignores; the provenance tag keeps
-  every inherited entry, older than the newest 16 as run IDs.
+  control, `variational-run.json`, the `variationalBackpropagation` provenance
+  tag, a `variational` capability block and the `variational_benchmark` example.
+  `runId` covers the effective setting values and every run option that shapes
+  the result; an explicit `trainableFraction` raises a drawn `maxWeights`; a
+  non-finite epoch journals a `nonFiniteEpoch` line and still honours
+  `targetError`; held-out data is validated before training; `best.json` and
+  `journal.jsonl` are written before the diagnostics, and `diagnosticsSkipped`
+  says which the deadline cut; `usage` reports `minibatchBytes`,
+  `estimatedPeakBytes` and `memoryLimitBytes` (a 1 GiB limit);
+  `unusedRunOptions` lists what a mode ignores; the provenance tag keeps every
+  inherited entry, older than the newest 16 as run IDs.
 - The back-propagation tests NEAT-AI restored against this trainer now live
   here (NEAT-AI #4241, step 2 of the two-step move): `tests/restored_backprop/`
   holds one module per NEAT-AI `test/restored-backprop/` file, plus the

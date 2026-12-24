@@ -272,9 +272,9 @@ impl VariationalRunRecord {
     /// `run_id` hashes the experiment and crate versions, the run seed, the
     /// effective setting values (mode, the six values and the experiment seed,
     /// never where they came from), [`RunStart::run_options`], the creature
-    /// text, the corpus fingerprint, the epoch count and the record budget. The deadline,
-    /// output directory, scorer path, trace store and held-out directory are
-    /// left out.
+    /// text, the corpus fingerprint, the epoch count and the record budget. The
+    /// deadline, output directory, scorer path, trace store and held-out
+    /// directory are left out.
     pub fn new(start: RunStart<'_>) -> Self {
         let RunStart {
             run_seed,
