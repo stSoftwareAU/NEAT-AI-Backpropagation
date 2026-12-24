@@ -18,8 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `jitter` noise control, a `point-estimate` (JSON `pointEstimate`) optimiser
   control, `variational-run.json`, the `variationalBackpropagation` provenance
   tag, a `variational` capability block and the `variational_benchmark` example.
-  The weight caps bind every non-ordinary mode; weight decay or a zero step
-  scale needs the ordinary trainer.
+  The weight caps bind every non-ordinary mode; weight decay needs the ordinary
+  trainer.
   `runId` covers the effective setting values and every run option that shapes
   the result; an explicit `trainableFraction` raises a drawn `maxWeights`; a
   non-finite epoch journals a `nonFiniteEpoch` line and still honours

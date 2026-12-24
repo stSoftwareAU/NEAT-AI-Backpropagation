@@ -694,7 +694,7 @@ fn a_conflict_refuses_an_explicit_mode_and_constrains_a_drawn_one() {
     let seed = seed_drawing(|s| s.mode.value == VariationalMode::Variational);
 
     type Set<'a> = Box<dyn Fn(&mut Knobs<'a>) + 'a>;
-    let cases: [(&str, &Fixture, Set<'_>); 8] = [
+    let cases: [(&str, &Fixture, Set<'_>); 7] = [
         (
             "step-scale ladder",
             &plain,
@@ -724,11 +724,6 @@ fn a_conflict_refuses_an_explicit_mode_and_constrains_a_drawn_one() {
             "weight decay needs the ordinary trainer",
             &plain,
             Box::new(|k| k.l2_weight_decay = 0.1),
-        ),
-        (
-            "a zero step scale leaves nothing to train",
-            &plain,
-            Box::new(|k| k.step_scale = 0.0),
         ),
         (
             "disableWeightAdjustment leaves nothing to train",

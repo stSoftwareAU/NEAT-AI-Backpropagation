@@ -524,8 +524,8 @@ flowchart TD
   constant neurons. At most `maxWeights` weights are trained.
 - The pathwise gradient is approximate across `IF` branch switches.
 - The step-scale ladder, a trust-region budget, cost `MAE`,
-  `disableWeightAdjustment`, a non-zero L1/L2 weight decay, a `stepScale` of 0
-  or no eligible weight cannot run it. A drawn mode is
+  `disableWeightAdjustment`, a non-zero L1/L2 weight decay or no eligible weight
+  cannot run it. A drawn mode is
   then recorded as `constrained` to `ordinary`; an explicit non-ordinary mode is
   refused.
 - `maximumWeightAdjustmentScale` and `limitWeightScale` bind every non-ordinary

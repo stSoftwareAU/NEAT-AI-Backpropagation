@@ -482,8 +482,6 @@ fn variational_conflict(req: &TrainRequest<'_>) -> Option<&'static str> {
         Some("the Gaussian likelihood needs a squared-error cost (MSE or RMSE)")
     } else if req.config.l1_weight_decay != 0.0 || req.config.l2_weight_decay != 0.0 {
         Some("weight decay needs the ordinary trainer")
-    } else if req.apply.step_scale == 0.0 {
-        Some("a zero step scale leaves nothing to train")
     } else if req.config.disable_weight_adjustment {
         // Weights are all a non-ordinary mode moves.
         Some("disableWeightAdjustment leaves nothing to train")
