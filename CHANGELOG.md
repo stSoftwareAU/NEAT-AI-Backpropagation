@@ -28,7 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   says which the deadline cut; `usage` reports `minibatchBytes`,
   `estimatedPeakBytes` and `memoryLimitBytes` (a 1 GiB limit);
   `unusedRunOptions` lists what a mode ignores; the provenance tag keeps every
-  inherited entry, older than the newest 16 as run IDs.
+  inherited entry, older than the newest 16 as run IDs. The record counts
+  candidates the deadline left unjudged (`unjudgedAttempts`, outcome
+  `unjudged`) and reports `trainingMs`, the time up to the diagnostics.
 - The back-propagation tests NEAT-AI restored against this trainer now live
   here (NEAT-AI #4241, step 2 of the two-step move): `tests/restored_backprop/`
   holds one module per NEAT-AI `test/restored-backprop/` file, plus the

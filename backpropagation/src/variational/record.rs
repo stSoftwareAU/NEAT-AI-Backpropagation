@@ -167,7 +167,8 @@ pub struct VariationalRunRecord {
     pub outcome: RunOutcome,
     /// Whether the mode was not ordinary.
     pub enabled: bool,
-    /// Whether the experiment supplied an accepted epoch.
+    /// Whether an accepted non-ordinary epoch moved a weight off the incumbent
+    /// it replaced.
     pub contributed: bool,
     /// Applies only to full-corpus scorer results for both parent and exported
     /// clone, never to a sampled loss; it may be true for the ordinary control.
@@ -219,6 +220,8 @@ pub struct FinishArgs {
     pub unjudged_attempts: u64,
     /// Epochs accepted.
     pub accepted_epochs: u64,
+    /// Whether an accepted non-ordinary epoch moved a weight.
+    pub weights_moved: bool,
     /// Epochs completed.
     pub completed_epochs: u64,
     /// External scorer runs.
@@ -399,7 +402,7 @@ impl VariationalRunRecord {
             }
             Some(_) => RunOutcome::AcceptedNotVerifiedBetter,
         };
-        self.contributed = self.enabled && args.accepted_epochs > 0;
+        self.contributed = self.enabled && args.weights_moved;
         self.verified_winner = self.outcome == RunOutcome::VerifiedWinner;
     }
 
@@ -503,6 +506,7 @@ mod tests {
                 attempts,
                 unjudged_attempts: 0,
                 accepted_epochs,
+                weights_moved: accepted_epochs > 0,
                 completed_epochs: attempts,
                 scorer_runs: 0,
                 baseline_score,
@@ -521,6 +525,7 @@ mod tests {
                 attempts: 2,
                 unjudged_attempts,
                 accepted_epochs: 0,
+                weights_moved: false,
                 completed_epochs: 0,
                 scorer_runs: 0,
                 baseline_score: None,

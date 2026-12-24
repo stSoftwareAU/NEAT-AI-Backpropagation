@@ -1191,6 +1191,8 @@ pub fn run_train_until(
     journal.push('\n');
 
     let mut accepted_epochs = 0u64;
+    // Whether an accepted non-ordinary epoch changed a synapse weight.
+    let mut weights_moved = false;
     let mut completed_epochs = 0u64;
     let mut rng = StdRng::seed_from_u64(req.seed);
     let mut previous_mse: Option<f64> = None;
@@ -1630,6 +1632,12 @@ pub fn run_train_until(
         }
         let baseline_fitness = incumbent_score.as_ref().map(|s| s.score);
         if accepted {
+            weights_moved |= proposal.is_some()
+                && incumbent
+                    .synapses
+                    .iter()
+                    .map(|s| s.weight)
+                    .ne(candidate.synapses.iter().map(|s| s.weight));
             incumbent = candidate;
             best_mse = after_mse;
             accepted_epochs += 1;
@@ -1802,13 +1810,14 @@ pub fn run_train_until(
         attempts,
         unjudged_attempts: unjudged,
         accepted_epochs,
+        weights_moved,
         completed_epochs,
         scorer_runs,
         baseline_score: baseline_score.as_ref().map(|s| s.score),
         best_score: best_score.as_ref().map(|s| s.score),
     });
     // Ordinary runs add no tag, so their `best.json` is unchanged.
-    if record.enabled && accepted_epochs > 0 {
+    if record.contributed {
         meta.record_variational_run(&record.provenance_entry());
     }
 

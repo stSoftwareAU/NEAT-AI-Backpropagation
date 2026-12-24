@@ -516,6 +516,8 @@ fn an_accepted_variational_run_exports_its_means_and_provenance() {
     let best_mse = response.best_mse.unwrap();
     assert!(best_mse < response.baseline_mse.unwrap());
     assert_eq!(record["contributed"], true);
+    let training_ms = record["trainingMs"].as_u64().expect("trainingMs");
+    assert!(training_ms <= record["elapsedMs"].as_u64().expect("elapsedMs"));
     assert_eq!(record["outcome"], "acceptedUnverified");
     assert_eq!(record["verifiedWinner"], false);
     assert_eq!(record["noiseVariance"], response.baseline_mse.unwrap());
@@ -1377,4 +1379,69 @@ fn a_deadline_on_a_second_backtrack_counts_the_first() {
         }
     }
     assert!(seen, "no tick cut the second attempt");
+}
+
+#[test]
+fn accepting_an_epoch_that_moved_no_weight_is_no_contribution() {
+    let fixture = Fixture::new();
+    let (record, best, _) = cli_ok(
+        &fixture,
+        "out",
+        &[
+            "--seed",
+            "7",
+            "--variational-mode",
+            "variational",
+            "--accept-always",
+            "--learning-rate",
+            "0",
+        ],
+    );
+    assert_eq!(record["acceptedEpochs"], 1);
+    assert_eq!(
+        weights(&parse_creature_json(&best).unwrap()),
+        weights(&source())
+    );
+    assert_eq!(record["contributed"], false);
+    assert_eq!(
+        tag(&best, "variationalBackpropagation").as_deref(),
+        Some(INHERITED)
+    );
+}
+
+#[test]
+fn a_scorer_guided_run_cut_after_a_minibatch_is_unjudged() {
+    let fixture = Fixture::new();
+    let scorer = fixture.scorer("scorer", &["0.5"]);
+    let run = |tick: u64| {
+        let reads = Cell::new(0u64);
+        let deadline = Deadline::with_clock(tick, || {
+            reads.set(reads.get() + 1);
+            reads.get()
+        });
+        let out = format!("cut-{tick}");
+        let mut knobs = Knobs::new(&out, explicit(VariationalMode::Variational));
+        knobs.scorer = Some(&scorer);
+        knobs.acceptance = AcceptanceMode::Scorer(ScorerAcceptance::default());
+        train_within(&fixture, knobs, Some(&deadline)).unwrap()
+    };
+    // The first cut that leaves a candidate: one full minibatch was completed.
+    let result = (1..100)
+        .map(run)
+        .find(|result| {
+            matches!(
+                result.status,
+                TrainStatus::TimedOut {
+                    phase: TimeoutPhase::Accumulation,
+                    ..
+                }
+            ) && result.variational.attempts > 0
+        })
+        .expect("a tick cuts the accumulation after a minibatch");
+    let record = &result.variational;
+    assert_eq!((record.attempts, record.unjudged_attempts), (1, 1));
+    assert_eq!(record.outcome, RunOutcome::Unjudged);
+    assert_eq!(record.accepted_epochs, 0);
+    assert!(!record.contributed);
+    assert_eq!(weights(&result.creature), weights(&source()));
 }

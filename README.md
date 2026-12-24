@@ -562,7 +562,7 @@ run's file in place.
 | `coverage`, `usage`, `epochs` | Trained and excluded weights, work done, per-epoch results |
 | `status` | `completed`, `timedOut`, or `incomplete` (the run failed part-way) |
 | `enabled` | The effective mode was not `ordinary` |
-| `contributed` | The experiment supplied an accepted epoch |
+| `contributed` | An accepted non-ordinary epoch moved a weight off the incumbent it replaced |
 | `attempts`, `unjudgedAttempts` | Candidates built, and those of them the deadline cut before a verdict |
 | `elapsedMs`, `trainingMs` | Wall time of the whole run, and up to the diagnostics |
 | `outcome` | `noCandidate` (nothing built), `unjudged` (none accepted, every candidate unjudged), `rejected` (at least one judged, none accepted), `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
@@ -583,8 +583,8 @@ with the run's totals and outcome.
 `sampledLoss` is never evidence of improvement. The corpus fingerprint covers
 file names and sizes only, not contents.
 
-When an accepted epoch came from any non-ordinary mode, the creature
-gains a `variationalBackpropagation` tag: newest entry first. The newest 16 are
+When `contributed` is true (an accepted non-ordinary epoch moved a weight), the
+creature gains a `variationalBackpropagation` tag: newest entry first. The newest 16 are
 kept in full and older ones as their run ID only; none is dropped, and an
 unrecognised entry stays verbatim. Tags
 are excluded from the creature `uuid`, so the tag is not part of structural
