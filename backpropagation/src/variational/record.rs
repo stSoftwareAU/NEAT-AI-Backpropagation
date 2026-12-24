@@ -70,8 +70,10 @@ pub enum RunStatus {
 pub enum RunOutcome {
     /// Nothing was attempted.
     NoCandidate,
-    /// Every attempt was rejected.
+    /// At least one attempt was judged and none accepted.
     Rejected,
+    /// The deadline cut every attempt before a verdict.
+    Unjudged,
     /// Accepted, without scorer results for both parent and clone.
     AcceptedUnverified,
     /// Accepted, but the scorer did not show the clone to be better.
@@ -141,10 +143,16 @@ pub struct VariationalRunRecord {
     pub epochs: Vec<VariationalEpochRecord>,
     /// Wall-clock duration.
     pub elapsed_ms: u64,
+    /// Wall-clock duration up to the diagnostics.
+    #[serde(default)]
+    pub training_ms: u64,
     /// Peak resident set size of the whole process.
     pub process_peak_rss_kb: Option<u64>,
-    /// Candidates attempted.
+    /// Candidates built.
     pub attempts: u64,
+    /// Candidates the deadline cut before a verdict.
+    #[serde(default)]
+    pub unjudged_attempts: u64,
     /// Epochs accepted.
     pub accepted_epochs: u64,
     /// Epochs completed.
@@ -205,8 +213,10 @@ pub struct FinishArgs {
     pub status: RunStatus,
     /// Where the deadline was observed.
     pub timeout_phase: Option<TimeoutPhase>,
-    /// Candidates attempted.
+    /// Candidates built.
     pub attempts: u64,
+    /// Candidates the deadline cut before a verdict.
+    pub unjudged_attempts: u64,
     /// Epochs accepted.
     pub accepted_epochs: u64,
     /// Epochs completed.
@@ -339,8 +349,10 @@ impl VariationalRunRecord {
             usage: None,
             epochs: Vec::new(),
             elapsed_ms: 0,
+            training_ms: 0,
             process_peak_rss_kb: None,
             attempts: 0,
+            unjudged_attempts: 0,
             accepted_epochs: 0,
             completed_epochs: 0,
             scorer_runs: 0,
@@ -365,6 +377,7 @@ impl VariationalRunRecord {
         self.status = args.status;
         self.timeout_phase = args.timeout_phase;
         self.attempts = args.attempts;
+        self.unjudged_attempts = args.unjudged_attempts;
         self.accepted_epochs = args.accepted_epochs;
         self.completed_epochs = args.completed_epochs;
         self.scorer_runs = args.scorer_runs;
@@ -376,6 +389,9 @@ impl VariationalRunRecord {
             .map(|(before, after)| after - before);
         self.outcome = match self.score_gain {
             _ if args.attempts == 0 => RunOutcome::NoCandidate,
+            _ if args.accepted_epochs == 0 && args.unjudged_attempts == args.attempts => {
+                RunOutcome::Unjudged
+            }
             _ if args.accepted_epochs == 0 => RunOutcome::Rejected,
             None => RunOutcome::AcceptedUnverified,
             Some(gain) if gain.is_finite() && gain >= DEFAULT_MIN_SCORE_IMPROVEMENT => {
@@ -485,6 +501,7 @@ mod tests {
                 status: RunStatus::Completed,
                 timeout_phase: None,
                 attempts,
+                unjudged_attempts: 0,
                 accepted_epochs,
                 completed_epochs: attempts,
                 scorer_runs: 0,
@@ -496,6 +513,21 @@ mod tests {
         use RunOutcome::*;
         let v = VariationalMode::Variational;
         assert_eq!(finish(v, 0, 0, None, None), (NoCandidate, false, false));
+        let mut cut = record(v, 1);
+        for (unjudged_attempts, wanted) in [(2, Unjudged), (1, Rejected)] {
+            cut.finish(FinishArgs {
+                status: RunStatus::TimedOut,
+                timeout_phase: None,
+                attempts: 2,
+                unjudged_attempts,
+                accepted_epochs: 0,
+                completed_epochs: 0,
+                scorer_runs: 0,
+                baseline_score: None,
+                best_score: None,
+            });
+            assert_eq!(cut.outcome, wanted);
+        }
         assert_eq!(
             finish(v, 2, 0, Some(1.0), Some(2.0)),
             (Rejected, false, false)

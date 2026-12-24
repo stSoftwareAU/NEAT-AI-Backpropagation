@@ -29,6 +29,7 @@ use crate::trust_region::{
     TrustRegion, TrustRegionApply, UpdateStats, apply_within_trust_region, measure_update,
 };
 use crate::validate::TrainedTopology;
+use crate::variational::run::MEMORY_LIMIT_BYTES;
 use crate::variational::settings::{MAX_WEIGHTS_CEILING, SettingSource};
 use crate::variational::{
     EpochProposal, FinishArgs, HeldOutReport, ResolvedSettings, RunBudget, RunStart, RunStatus,
@@ -479,6 +480,10 @@ fn variational_conflict(req: &TrainRequest<'_>) -> Option<&'static str> {
         Some("a trust region needs the ordinary trainer")
     } else if !matches!(req.cost, TrainCost::Mse | TrainCost::Rmse) {
         Some("the Gaussian likelihood needs a squared-error cost (MSE or RMSE)")
+    } else if req.config.l1_weight_decay != 0.0 || req.config.l2_weight_decay != 0.0 {
+        Some("weight decay needs the ordinary trainer")
+    } else if req.apply.step_scale == 0.0 {
+        Some("a zero step scale leaves nothing to train")
     } else if req.config.disable_weight_adjustment {
         // Weights are all a non-ordinary mode moves.
         Some("disableWeightAdjustment leaves nothing to train")
@@ -594,16 +599,12 @@ fn unused_run_options(req: &TrainRequest<'_>, mode: VariationalMode) -> Vec<Stri
         "stepScale",
         "maxBacktracks",
         "maximumBiasAdjustmentScale",
-        "maximumWeightAdjustmentScale",
         "limitBiasScale",
-        "limitWeightScale",
         "generations",
         "plankConstant (only the reported update statistics use it)",
         "disableBiasAdjustment",
         "l1BiasDecay",
         "l2BiasDecay",
-        "l1WeightDecay",
-        "l2WeightDecay",
         "sparseRatio",
         "normaliseGradients",
         "trainingMutationRate",
@@ -622,6 +623,8 @@ fn build_variational_run(
     settings: &mut ResolvedSettings,
     incumbent: &CreatureExport,
     apply: ApplyOptions,
+    config: &BackpropConfig,
+    limit: u64,
 ) -> Result<Option<VariationalRun>, String> {
     let mode = settings.mode.value;
     if mode == VariationalMode::Ordinary {
@@ -645,10 +648,12 @@ fn build_variational_run(
         samples: settings.samples.value,
         samples_drawn: settings.samples.source == SettingSource::Drawn,
         seed: settings.seed,
+        maximum_weight_adjustment_scale: config.maximum_weight_adjustment_scale,
+        limit_weight_scale: config.limit_weight_scale,
         outputs_only: apply.outputs_only,
         hidden_only: apply.hidden_only,
     };
-    match VariationalRun::new(incumbent, &plan) {
+    match VariationalRun::within(incumbent, &plan, limit) {
         Ok(run) => {
             let trained = run.coverage().trainable_weights;
             if mode == VariationalMode::Variational && run.samples() < settings.samples.value {
@@ -1032,7 +1037,13 @@ pub fn run_train_until(
             &TrainingDataConfig::new(incumbent.input, incumbent.output),
         )?;
     }
-    let mut variational = build_variational_run(&mut settings, &incumbent, req.apply)?;
+    let mut variational = build_variational_run(
+        &mut settings,
+        &incumbent,
+        req.apply,
+        req.config,
+        MEMORY_LIMIT_BYTES,
+    )?;
     let mode = settings.mode.value;
     let parent = req
         .variational
@@ -1086,6 +1097,8 @@ pub fn run_train_until(
     record.unused_run_options = unused_run_options(&req, mode);
     record.write(req.output_dir)?;
     let mut attempts = 0u64;
+    // Candidates the deadline cut before a verdict.
+    let mut unjudged = 0u64;
     let mut scorer_runs = 0u64;
 
     // The step at which the deadline was first observed. Every timeout path
@@ -1271,6 +1284,10 @@ pub fn run_train_until(
         // ladder is accepted only with scorer acceptance (see
         // `resolve_scorer_acceptance`), so this covers ladder runs too.
         if partial_epoch && scorer_acceptance.is_some() {
+            if proposal.is_some() {
+                attempts += 1;
+                unjudged += 1;
+            }
             timeout = Some(TimeoutPhase::Accumulation);
             break;
         }
@@ -1304,7 +1321,13 @@ pub fn run_train_until(
                     deadline,
                 })? {
                     LadderRun::Done(outcome) => Some(*outcome),
-                    LadderRun::TimedOut(phase) => {
+                    LadderRun::TimedOut {
+                        phase,
+                        built,
+                        unjudged: cut,
+                    } => {
+                        attempts += u64::from(built);
+                        unjudged += u64::from(cut);
                         timeout = Some(phase);
                         break;
                     }
@@ -1554,6 +1577,9 @@ pub fn run_train_until(
         // A candidate that never reached a verdict leaves no epoch record and the
         // incumbent is kept (#213).
         let Some(outcome) = outcome else {
+            // The last candidate built was cut before its verdict.
+            attempts += u64::from(backtracks) + 1;
+            unjudged += 1;
             break;
         };
         attempts += ladder_rungs.map_or(u64::from(backtracks) + 1, u64::from);
@@ -1776,6 +1802,7 @@ pub fn run_train_until(
         },
         timeout_phase: timeout,
         attempts,
+        unjudged_attempts: unjudged,
         accepted_epochs,
         completed_epochs,
         scorer_runs,
@@ -1805,62 +1832,33 @@ pub fn run_train_until(
     }
     fs::write(&journal_path, journal).map_err(|e| e.to_string())?;
 
+    record.training_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    // Written as `incomplete` first, so a diagnostics failure still leaves the
+    // run's totals and outcome on disk.
+    let finished = record.status;
+    record.status = RunStatus::Incomplete;
+    record.elapsed_ms = record.training_ms;
+    record.write(req.output_dir)?;
+
     // Diagnostics only, after `best.json` and the journal so that an expiring
     // host cannot lose them: nothing here changes `timeout`, the journal or the
     // creature, and an ordinary run without held-out data reads neither the
     // clock nor the corpus.
-    let posterior = variational
-        .as_ref()
-        .filter(|_| mode == VariationalMode::Variational);
-    let mut skipped = Vec::new();
-    let mut over_memory = Vec::new();
-    // A report over the memory limit is not attempted.
-    let fits = posterior.filter(|run| run.predictive_fits(PREDICTIVE_SAMPLES));
-    if posterior.is_some() && fits.is_none() {
-        over_memory.push("posterior predictive");
-        if req.variational.held_out.is_some() {
-            over_memory.push("held-out posterior predictive");
-        }
-    }
-    if let Some(run) = fits {
-        if timeout.is_none() {
-            record.predictive = run.predictive(
-                &incumbent,
-                req.training_data,
-                selection,
-                measure.effective_weights(),
-                PREDICTIVE_RECORDS,
-                PREDICTIVE_SAMPLES,
-                deadline,
-            )?;
-        }
-        if record.predictive.is_none() {
-            skipped.push("posterior predictive");
-        }
-    }
-    if let (Some(dir), Some(parent)) = (&req.variational.held_out, &parent) {
-        if timeout.is_none() {
-            record.held_out = evaluate_held_out(dir, measure, parent, &incumbent, fits, deadline)?;
-        }
-        match &record.held_out {
-            None => skipped.push("held-out evaluation"),
-            Some(report) if fits.is_some() && report.predictive.is_none() => {
-                skipped.push("held-out posterior predictive");
-            }
-            Some(_) => {}
-        }
-    }
-    let why = if timeout.is_some() {
-        "run timed out"
-    } else {
-        "deadline expired"
-    };
-    let reasons: Vec<String> = [(why, skipped), ("memory limit", over_memory)]
-        .into_iter()
-        .filter(|(_, what)| !what.is_empty())
-        .map(|(why, what)| format!("{why}: skipped {}", what.join(", ")))
-        .collect();
-    record.diagnostics_skipped = (!reasons.is_empty()).then(|| reasons.join("; "));
+    run_diagnostics(
+        &mut record,
+        variational.as_ref(),
+        DiagnosticsInput {
+            incumbent: &incumbent,
+            parent: parent.as_ref(),
+            training_data: req.training_data,
+            held_out: req.variational.held_out.as_deref(),
+            selection,
+            measure,
+            timed_out: timeout.is_some(),
+            deadline,
+        },
+    )?;
+    record.status = finished;
     record.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     record.process_peak_rss_kb = process_peak_rss_kb();
     record.write(req.output_dir)?;
@@ -1885,6 +1883,89 @@ pub fn run_train_until(
         status,
         variational: record,
     })
+}
+
+/// What the post-training diagnostics read.
+struct DiagnosticsInput<'a> {
+    incumbent: &'a CreatureExport,
+    parent: Option<&'a CreatureExport>,
+    training_data: &'a Path,
+    held_out: Option<&'a Path>,
+    selection: RecordSelection<'a>,
+    measure: TrainMeasure<'a>,
+    timed_out: bool,
+    deadline: Option<&'a Deadline<'a>>,
+}
+
+/// Fill in the record's predictive and held-out reports, and why any was
+/// skipped.
+fn run_diagnostics(
+    record: &mut VariationalRunRecord,
+    variational: Option<&VariationalRun>,
+    input: DiagnosticsInput<'_>,
+) -> Result<(), String> {
+    let DiagnosticsInput {
+        incumbent,
+        parent,
+        training_data,
+        held_out,
+        selection,
+        measure,
+        timed_out,
+        deadline,
+    } = input;
+    let posterior =
+        variational.filter(|_| record.settings.mode.value == VariationalMode::Variational);
+    let mut skipped = Vec::new();
+    let mut over_memory = Vec::new();
+    // A report over the memory limit is not attempted.
+    let fits = posterior.filter(|run| run.predictive_fits(PREDICTIVE_SAMPLES));
+    if posterior.is_some() && fits.is_none() {
+        over_memory.push("posterior predictive");
+        if held_out.is_some() {
+            over_memory.push("held-out posterior predictive");
+        }
+    }
+    if let Some(run) = fits {
+        if !timed_out {
+            record.predictive = run.predictive(
+                incumbent,
+                training_data,
+                selection,
+                measure.effective_weights(),
+                PREDICTIVE_RECORDS,
+                PREDICTIVE_SAMPLES,
+                deadline,
+            )?;
+        }
+        if record.predictive.is_none() {
+            skipped.push("posterior predictive");
+        }
+    }
+    if let (Some(dir), Some(parent)) = (held_out, parent) {
+        if !timed_out {
+            record.held_out = evaluate_held_out(dir, measure, parent, incumbent, fits, deadline)?;
+        }
+        match &record.held_out {
+            None => skipped.push("held-out evaluation"),
+            Some(report) if fits.is_some() && report.predictive.is_none() => {
+                skipped.push("held-out posterior predictive");
+            }
+            Some(_) => {}
+        }
+    }
+    let why = if timed_out {
+        "run timed out"
+    } else {
+        "deadline expired"
+    };
+    let reasons: Vec<String> = [(why, skipped), ("memory limit", over_memory)]
+        .into_iter()
+        .filter(|(_, what)| !what.is_empty())
+        .map(|(why, what)| format!("{why}: skipped {}", what.join(", ")))
+        .collect();
+    record.diagnostics_skipped = (!reasons.is_empty()).then(|| reasons.join("; "));
+    Ok(())
 }
 
 /// Default output directory name.
@@ -2622,5 +2703,99 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.contains("forward-only"));
+    }
+
+    /// The variational run `options` ask for on a one-weight creature under
+    /// `limit` bytes.
+    fn limited_run(
+        options: VariationalOptions,
+        limit: u64,
+    ) -> (CreatureExport, ResolvedSettings, VariationalRun) {
+        let creature = neat_core::parse_creature_json(
+            r#"{"input":1,"output":1,"forwardOnly":true,
+              "neurons":[{"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"}],
+              "synapses":[{"fromUUID":"input-0","toUUID":"o1","weight":0.5}]}"#,
+        )
+        .unwrap();
+        let mut settings = resolve_settings(&options, 1).unwrap();
+        let run = build_variational_run(
+            &mut settings,
+            &creature,
+            ApplyOptions::default(),
+            &BackpropConfig::default(),
+            limit,
+        )
+        .unwrap()
+        .unwrap();
+        (creature, settings, run)
+    }
+
+    /// Variational, with more than one sample drawn.
+    fn drawn_samples() -> VariationalOptions {
+        (0..100)
+            .map(|seed| VariationalOptions {
+                mode: Some(VariationalMode::Variational),
+                seed: Some(seed),
+                ..VariationalOptions::default()
+            })
+            .find(|o| resolve_settings(o, 1).unwrap().samples.value > 1)
+            .expect("a seed draws several samples")
+    }
+
+    #[test]
+    fn a_lowered_sample_count_is_recorded_in_the_settings() {
+        let drawn = resolve_settings(&drawn_samples(), 1).unwrap().samples.value;
+        // State 112 and 424 a sample: room for one.
+        let (_, settings, _) = limited_run(drawn_samples(), 112 + 424);
+        assert!(drawn > 1);
+        assert_eq!(settings.samples.value, 1);
+        assert_eq!(settings.samples.source, SettingSource::Constrained);
+        assert_eq!(
+            settings.samples.note,
+            Some(format!(
+                "drew {drawn}; lowered to stay within the memory limit"
+            ))
+        );
+    }
+
+    #[test]
+    fn an_over_memory_predictive_report_is_skipped_and_held_out_errors_kept() {
+        let (creature, settings, run) = limited_run(drawn_samples(), 112 + 424);
+        let dir = tempdir().unwrap();
+        // input 1.0, target 1.0: the creature predicts 0.5.
+        let mut bytes = 1.0f32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        fs::write(dir.path().join("0.bin"), bytes).unwrap();
+        let mut record = VariationalRunRecord::new(RunStart {
+            run_seed: 1,
+            settings,
+            creature_text: "{}",
+            corpus: None,
+            budget: RunBudget::default(),
+            run_options: String::new(),
+        });
+        run_diagnostics(
+            &mut record,
+            Some(&run),
+            DiagnosticsInput {
+                incumbent: &creature,
+                parent: Some(&creature),
+                training_data: dir.path(),
+                held_out: Some(dir.path()),
+                selection: RecordSelection::Prefix(None),
+                measure: TrainMeasure::new(TrainCost::Mse, None),
+                timed_out: false,
+                deadline: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            record.diagnostics_skipped.as_deref(),
+            Some("memory limit: skipped posterior predictive, held-out posterior predictive")
+        );
+        assert!(record.predictive.is_none());
+        let held = record.held_out.unwrap();
+        assert_eq!((held.parent_error, held.clone_error), (0.25, 0.25));
+        assert!(held.predictive.is_none());
     }
 }

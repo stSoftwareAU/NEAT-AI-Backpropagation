@@ -148,6 +148,12 @@ struct Knobs<'a> {
     trust_region: TrustRegion,
     disable_random_samples: bool,
     disable_weight_adjustment: bool,
+    l1_weight_decay: f64,
+    l2_weight_decay: f64,
+    step_scale: f64,
+    max_backtracks: u32,
+    maximum_weight_adjustment_scale: f64,
+    limit_weight_scale: f64,
     target_error: Option<f64>,
 }
 
@@ -165,6 +171,12 @@ impl<'a> Knobs<'a> {
             trust_region: TrustRegion::default(),
             disable_random_samples: false,
             disable_weight_adjustment: false,
+            l1_weight_decay: 0.0,
+            l2_weight_decay: 0.0,
+            step_scale: ApplyOptions::default().step_scale,
+            max_backtracks: 0,
+            maximum_weight_adjustment_scale: 10.0,
+            limit_weight_scale: 100_000.0,
             target_error: None,
         }
     }
@@ -180,6 +192,10 @@ fn train_within(
         initial_learning_rate: 1.0,
         disable_random_samples: knobs.disable_random_samples,
         disable_weight_adjustment: knobs.disable_weight_adjustment,
+        l1_weight_decay: knobs.l1_weight_decay,
+        l2_weight_decay: knobs.l2_weight_decay,
+        maximum_weight_adjustment_scale: knobs.maximum_weight_adjustment_scale,
+        limit_weight_scale: knobs.limit_weight_scale,
         ..BackpropConfig::default()
     };
     run_train_until(
@@ -193,11 +209,14 @@ fn train_within(
             disable_random_samples: knobs.disable_random_samples,
             output_dir: &fixture.path(knobs.out),
             scorer: knobs.scorer,
-            apply: ApplyOptions::default(),
+            apply: ApplyOptions {
+                step_scale: knobs.step_scale,
+                ..ApplyOptions::default()
+            },
             trust_region: knobs.trust_region,
             acceptance: knobs.acceptance,
             accept_always: false,
-            max_backtracks: 0,
+            max_backtracks: knobs.max_backtracks,
             step_scale_ladder: knobs.ladder,
             cost: knobs.cost,
             output_weights: None,
@@ -400,7 +419,7 @@ fn invalid_input_is_refused_by_name_on_both_surfaces() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("priorScale 0 is out of range (0, 1000]"),
+        stderr.contains("priorScale 0 is out of range [1e-12, 1000]"),
         "{stderr}"
     );
     assert!(!fixture.path("bad/best.json").exists());
@@ -408,7 +427,7 @@ fn invalid_input_is_refused_by_name_on_both_surfaces() {
     for (variational, named) in [
         (
             json!({"priorScale": -1.0}),
-            "priorScale -1 is out of range (0, 1000]",
+            "priorScale -1 is out of range [1e-12, 1000]",
         ),
         (json!({"samples": 65}), "samples 65 is out of range 1..=64"),
         (json!({"priorScal": 1.0}), "unknown field `priorScal`"),
@@ -675,7 +694,7 @@ fn a_conflict_refuses_an_explicit_mode_and_constrains_a_drawn_one() {
     let seed = seed_drawing(|s| s.mode.value == VariationalMode::Variational);
 
     type Set<'a> = Box<dyn Fn(&mut Knobs<'a>) + 'a>;
-    let cases: [(&str, &Fixture, Set<'_>); 5] = [
+    let cases: [(&str, &Fixture, Set<'_>); 8] = [
         (
             "step-scale ladder",
             &plain,
@@ -696,6 +715,21 @@ fn a_conflict_refuses_an_explicit_mode_and_constrains_a_drawn_one() {
             Box::new(|k| k.cost = TrainCost::Mae),
         ),
         ("no eligible weights", &fully_frozen, Box::new(|_| {})),
+        (
+            "weight decay needs the ordinary trainer",
+            &plain,
+            Box::new(|k| k.l1_weight_decay = 0.1),
+        ),
+        (
+            "weight decay needs the ordinary trainer",
+            &plain,
+            Box::new(|k| k.l2_weight_decay = 0.1),
+        ),
+        (
+            "a zero step scale leaves nothing to train",
+            &plain,
+            Box::new(|k| k.step_scale = 0.0),
+        ),
         (
             "disableWeightAdjustment leaves nothing to train",
             &plain,
@@ -1157,7 +1191,6 @@ fn the_record_names_the_run_options_a_mode_does_not_use() {
     for name in [
         "stepScale",
         "maxBacktracks",
-        "maximumWeightAdjustmentScale",
         "sparseRatio",
         "learningRate (only its schedule, or zero, has an effect)",
     ] {
@@ -1224,4 +1257,125 @@ fn an_io_error_in_the_diagnostics_fails_the_run_and_keeps_the_result() {
     assert!(best.exists() && journal.exists());
     let record = read_json(&fixture.path("out/variational-run.json"));
     assert_eq!(record["status"], "incomplete");
+    assert_eq!(record["acceptedEpochs"], 1);
+    assert_eq!(record["attempts"], 1);
+    assert_eq!(record["outcome"], "acceptedUnverified");
+}
+
+const NON_ORDINARY: [VariationalMode; 3] = [
+    VariationalMode::Variational,
+    VariationalMode::Jitter,
+    VariationalMode::PointEstimate,
+];
+
+#[test]
+fn the_weight_caps_bind_every_non_ordinary_mode() {
+    let fixture = Fixture::new();
+    let before = weights(&source());
+    for mode in NON_ORDINARY {
+        let out = format!("zero-{mode}");
+        let (_, best, _) = cli_ok(
+            &fixture,
+            &out,
+            &[
+                "--variational-mode",
+                match mode {
+                    VariationalMode::PointEstimate => "point-estimate",
+                    VariationalMode::Jitter => "jitter",
+                    _ => "variational",
+                },
+                "--maximum-weight-adjustment-scale",
+                "0",
+            ],
+        );
+        assert_eq!(weights(&parse_creature_json(&best).unwrap()), before);
+
+        let run = |cap: f64, limit: f64| {
+            let out = format!("cap-{mode}-{cap}-{limit}");
+            let mut knobs = Knobs::new(&out, explicit(mode));
+            knobs.maximum_weight_adjustment_scale = cap;
+            knobs.limit_weight_scale = limit;
+            // A scorer that always improves, so the proposal is exported.
+            let scorer = fixture.scorer(&format!("s-{out}"), &["0.1", "0.9"]);
+            knobs.scorer = Some(&scorer);
+            knobs.acceptance = AcceptanceMode::Scorer(ScorerAcceptance::default());
+            weights(&train(&fixture, knobs).unwrap().creature)
+        };
+        let after = run(1e-3, 100_000.0);
+        assert!(
+            after
+                .iter()
+                .zip(&before)
+                .all(|(a, b)| (a - b).abs() <= 1e-3 + 1e-12),
+            "{mode}: {after:?}"
+        );
+        assert_ne!(after, before, "{mode}");
+        let limited = run(10.0, 0.05);
+        assert!(
+            limited.iter().all(|w| w.abs() <= 0.05),
+            "{mode}: {limited:?}"
+        );
+    }
+}
+
+#[test]
+fn a_deadline_in_candidate_evaluation_leaves_an_unjudged_attempt() {
+    let fixture = Fixture::new();
+    let mut seen = false;
+    for tick in 1..400 {
+        let reads = Cell::new(0u64);
+        let deadline = Deadline::with_clock(tick, || {
+            reads.set(reads.get() + 1);
+            reads.get()
+        });
+        let out = format!("unjudged-{tick}");
+        let scorer = fixture.scorer(&format!("s-{out}"), &["0.1", "0.9"]);
+        let mut knobs = Knobs::new(&out, VariationalOptions::ordinary());
+        knobs.scorer = Some(&scorer);
+        knobs.acceptance = AcceptanceMode::Scorer(ScorerAcceptance::default());
+        let result = train_within(&fixture, knobs, Some(&deadline)).unwrap();
+        if matches!(
+            result.status,
+            TrainStatus::TimedOut {
+                phase: TimeoutPhase::CandidateEvaluation,
+                ..
+            }
+        ) {
+            let record = result.variational;
+            assert_eq!((record.attempts, record.unjudged_attempts), (1, 1));
+            assert_eq!(record.outcome, RunOutcome::Unjudged);
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "no tick cut the candidate evaluation");
+}
+
+#[test]
+fn a_deadline_on_a_second_backtrack_counts_the_first() {
+    let fixture = Fixture::new();
+    let mut seen = false;
+    for tick in 1..600 {
+        let reads = Cell::new(0u64);
+        let deadline = Deadline::with_clock(tick, || {
+            reads.set(reads.get() + 1);
+            reads.get()
+        });
+        let out = format!("backtrack-{tick}");
+        // The scorer never improves, so every attempt is judged and rejected.
+        let scorer = fixture.scorer(&format!("s-{out}"), &["0.5", "0.1"]);
+        let mut knobs = Knobs::new(&out, VariationalOptions::ordinary());
+        knobs.scorer = Some(&scorer);
+        knobs.acceptance = AcceptanceMode::Scorer(ScorerAcceptance::default());
+        knobs.max_backtracks = 3;
+        let record = train_within(&fixture, knobs, Some(&deadline))
+            .unwrap()
+            .variational;
+        if record.unjudged_attempts == 1 && record.attempts == 2 {
+            assert_eq!(record.outcome, RunOutcome::Rejected);
+            seen = true;
+            break;
+        }
+    }
+    assert!(seen, "no tick cut the second attempt");
 }

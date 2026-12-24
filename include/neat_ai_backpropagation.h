@@ -155,7 +155,7 @@ const char *neat_backprop_capabilities(void);
  *     "variational": {
  *       "mode": null,              // ordinary | variational | jitter | pointEstimate
  *       "trainableFraction": null, // (0, 1]
- *       "priorScale": null,        // (0, 1000]
+ *       "priorScale": null,        // [1e-12, 1000]
  *       "posteriorScale": null,    // [1e-12, 1000]
  *       "klStrength": null,        // [0, 1000000]
  *       "samples": null,           // 1..64

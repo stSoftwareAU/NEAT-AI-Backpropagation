@@ -143,7 +143,25 @@ pub(crate) enum LadderRun {
     /// The epoch ran to the verdict.
     Done(Box<LadderEpochOutcome>),
     /// The deadline expired at this phase before the verdict.
-    TimedOut(TimeoutPhase),
+    TimedOut {
+        phase: TimeoutPhase,
+        /// Rung candidates built.
+        built: u32,
+        /// Those of them with no verdict.
+        unjudged: u32,
+    },
+}
+
+/// A deadline at `phase` with `built` candidates, of which `rungs` hold the
+/// fully measured ones.
+fn timed_out(phase: TimeoutPhase, built: usize, rungs: &[Rung]) -> LadderRun {
+    // A screened-out rung already had its verdict.
+    let judged = rungs.iter().filter(|rung| rung.screened_out).count();
+    LadderRun::TimedOut {
+        phase,
+        built: u32::try_from(built).unwrap_or(u32::MAX),
+        unjudged: u32::try_from(built - judged).unwrap_or(u32::MAX),
+    }
 }
 
 /// What one ladder epoch decided.
@@ -227,7 +245,7 @@ pub(crate) fn run_ladder_epoch(req: LadderEpochRequest<'_>) -> Result<LadderRun,
     let mut rungs = Vec::with_capacity(req.ladder.len());
     for (index, &step_scale) in req.ladder.iter().enumerate() {
         if expired() {
-            return Ok(LadderRun::TimedOut(TimeoutPhase::CandidateEvaluation));
+            return Ok(timed_out(TimeoutPhase::CandidateEvaluation, index, &rungs));
         }
         let applied = apply_at(step_scale)?;
         let candidate = applied.candidate;
@@ -244,7 +262,8 @@ pub(crate) fn run_ladder_epoch(req: LadderEpochRequest<'_>) -> Result<LadderRun,
         // be compared with the other rungs, so an interrupted rung ends the
         // epoch and the incumbent is kept (#213).
         let ErrorMeasure::Full { mse, .. } = measured else {
-            return Ok(LadderRun::TimedOut(TimeoutPhase::CandidateEvaluation));
+            let phase = TimeoutPhase::CandidateEvaluation;
+            return Ok(timed_out(phase, index + 1, &rungs));
         };
         // The pre-screen is the issue's "optional catastrophic rejection": off
         // by default, MSE is only a diagnostic and every rung is scored.
@@ -289,7 +308,7 @@ pub(crate) fn run_ladder_epoch(req: LadderEpochRequest<'_>) -> Result<LadderRun,
     }
     if !batch.is_empty() {
         if expired() {
-            return Ok(LadderRun::TimedOut(TimeoutPhase::Scoring));
+            return Ok(timed_out(TimeoutPhase::Scoring, rungs.len(), &rungs));
         }
         let request: Vec<(&str, &str)> = batch
             .iter()

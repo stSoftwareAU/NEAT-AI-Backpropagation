@@ -117,7 +117,7 @@ struct Run {
     accepted_epochs: u64,
     gradient_passes: Option<u64>,
     scorer_runs: u64,
-    elapsed_ms: f64,
+    training_ms: f64,
     process_peak_rss_kb: Option<u64>,
     verified_winner: bool,
     score_gain: Option<f64>,
@@ -593,7 +593,7 @@ fn parse_run(value: &Value, seed: u64, arm: &str) -> Result<Run, String> {
         accepted_epochs: count(value, "acceptedEpochs")?,
         gradient_passes,
         scorer_runs: count(value, "scorerRuns")?,
-        elapsed_ms: number(value, "elapsedMs")?,
+        training_ms: number(value, "trainingMs")?,
         process_peak_rss_kb: nullable(value, "processPeakRssKb", count)?,
         verified_winner,
         score_gain,
@@ -612,9 +612,9 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
 
 fn summarise(arm: &'static str, runs: Vec<Run>, ordinary_mean_ms: f64) -> ArmSummary {
     let n = runs.len() as f64;
-    let elapsed_ms: f64 = runs.iter().map(|r| r.elapsed_ms).sum();
+    let training_ms: f64 = runs.iter().map(|r| r.training_ms).sum();
     // A sub-millisecond total must not divide by zero.
-    let hours = elapsed_ms.max(1.0) / 3_600_000.0;
+    let hours = training_ms.max(1.0) / 3_600_000.0;
     let verified_wins = runs.iter().filter(|r| r.verified_winner).count();
     let total_verified_gain: f64 = runs.iter().map(Run::verified_gain).sum();
     let predictives = || runs.iter().filter_map(|r| r.predictive);
@@ -627,8 +627,8 @@ fn summarise(arm: &'static str, runs: Vec<Run>, ordinary_mean_ms: f64) -> ArmSum
         total_verified_gain,
         verified_gain_per_hour: total_verified_gain / hours,
         wins_per_hour: verified_wins as f64 / hours,
-        mean_elapsed_ms: elapsed_ms / n,
-        overhead_vs_ordinary: elapsed_ms / n / ordinary_mean_ms.max(1.0),
+        mean_elapsed_ms: training_ms / n,
+        overhead_vs_ordinary: training_ms / n / ordinary_mean_ms.max(1.0),
         peak_rss_mb: runs
             .iter()
             .filter_map(|r| r.process_peak_rss_kb)
@@ -783,7 +783,7 @@ fn run_fixture(bench: &Bench, fixture: Fixture) -> Result<FixtureSummary, String
             arm_runs.push(run_arm(bench, &dir, seed, arm)?);
         }
     }
-    let ordinary_ms = mean(runs[0].iter().map(|r| r.elapsed_ms)).unwrap_or_default();
+    let ordinary_ms = mean(runs[0].iter().map(|r| r.training_ms)).unwrap_or_default();
     let mut names = ARMS.iter();
     let arms = runs.map(|r| summarise(names.next().expect("one name per arm"), r, ordinary_ms));
     let [ordinary, jitter, point, variational] = &arms;
@@ -854,8 +854,9 @@ fn benchmark(args: &Args) -> Result<(), String> {
         print_fixture(&summary);
         fixtures.push(summary);
     }
-    let note = "Elapsed time includes process scoring time; on a shared host \
-                timings are indicative.";
+    let note = "Times are training time (`trainingMs`, before the diagnostics) and \
+                include process scoring time; on a shared host they are \
+                indicative.";
     println!("\nNote: {note}");
     let path = bench.out.join("summary.json");
     write_json(
@@ -972,7 +973,7 @@ mod tests {
                 accepted_epochs: 0,
                 gradient_passes: None,
                 scorer_runs: 0,
-                elapsed_ms: 1.0,
+                training_ms: 1.0,
                 process_peak_rss_kb: None,
                 verified_winner: false,
                 score_gain: None,
@@ -1005,7 +1006,7 @@ mod tests {
             "attempts": 1,
             "acceptedEpochs": 1,
             "scorerRuns": 2,
-            "elapsedMs": 3,
+            "trainingMs": 3,
             "processPeakRssKb": null,
             "heldOut": {"parentError": 0.5, "cloneError": 0.25, "predictive": null},
         })

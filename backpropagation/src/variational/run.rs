@@ -60,6 +60,10 @@ pub struct VariationalPlan {
     pub samples_drawn: bool,
     /// Experiment seed.
     pub seed: u64,
+    /// Most a weight may move from the incumbent's in one proposal.
+    pub maximum_weight_adjustment_scale: f64,
+    /// Hard weight magnitude limit.
+    pub limit_weight_scale: f64,
     /// Only weights into output neurons.
     pub outputs_only: bool,
     /// Only weights not into output neurons.
@@ -267,13 +271,14 @@ impl VariationalRun {
     /// Choose the trainable weights and start the posterior at the creature.
     ///
     /// # Errors
-    /// An unusable creature, or no eligible weights.
+    /// An unusable creature, no eligible weights, or an estimate over the
+    /// memory limit.
     pub fn new(creature: &CreatureExport, plan: &VariationalPlan) -> Result<Self, String> {
         Self::within(creature, plan, MEMORY_LIMIT_BYTES)
     }
 
     /// [`Self::new`] under a memory limit of `limit` bytes.
-    fn within(
+    pub(crate) fn within(
         creature: &CreatureExport,
         plan: &VariationalPlan,
         limit: u64,
@@ -437,6 +442,9 @@ impl VariationalRun {
                 rate,
             )
         };
+        if matches!(pass, Ok(Pass::Done { .. })) {
+            self.cap_means(incumbent);
+        }
         match pass {
             Ok(Pass::Done {
                 records,
@@ -465,6 +473,23 @@ impl VariationalRun {
             Err(error) => {
                 self.state = before;
                 Err(error)
+            }
+        }
+    }
+
+    /// Hold each mean to the ordinary trainer's weight caps: first its move
+    /// from the incumbent's weight, then its magnitude.
+    fn cap_means(&mut self, incumbent: &CreatureExport) {
+        let step = self.plan.maximum_weight_adjustment_scale;
+        let limit = self.plan.limit_weight_scale;
+        for (&i, mean) in self.trainable.iter().zip(&mut self.state.posterior.mean) {
+            let current = incumbent.synapses[i].weight;
+            let difference = *mean - current;
+            if difference.abs() > step {
+                *mean = current + step.copysign(difference);
+            }
+            if mean.abs() > limit {
+                *mean = limit.copysign(*mean);
             }
         }
     }
@@ -844,6 +869,8 @@ mod tests {
             samples: 2,
             samples_drawn: false,
             seed: 11,
+            maximum_weight_adjustment_scale: 10.0,
+            limit_weight_scale: 100_000.0,
             outputs_only: false,
             hidden_only: false,
         }
@@ -1317,8 +1344,40 @@ mod tests {
             samples_drawn: false,
             ..drawn
         };
-        assert!(VariationalRun::within(&parent, &explicit, 960).is_err());
+        // One network of 400, two of them at 24 more each: 112 + 4 x 424.
+        assert_eq!(
+            VariationalRun::within(&parent, &explicit, 960).err(),
+            Some(
+                "variational: estimated memory of 1808 bytes exceeds the limit of 960 bytes".into()
+            )
+        );
         let run = VariationalRun::new(&parent, &explicit).unwrap();
         assert_eq!(run.usage().memory_limit_bytes, 1 << 30);
+    }
+
+    #[test]
+    fn the_sampled_loss_is_divided_by_the_output_count() {
+        let parent = creature(
+            r#"{"input":1,"output":2,"forwardOnly":true,
+              "neurons":[
+                {"type":"output","uuid":"o1","bias":0.0,"squash":"IDENTITY"},
+                {"type":"output","uuid":"o2","bias":0.0,"squash":"IDENTITY"}],
+              "synapses":[
+                {"fromUUID":"input-0","toUUID":"o1","weight":0.5},
+                {"fromUUID":"input-0","toUUID":"o2","weight":0.5}]}"#,
+        );
+        // Residuals 2 and -1 at x = 1, weighted [1, 3]: (4 + 3) / 2.
+        let dir = corpus(&vec![vec![1.0, 2.5, -0.5]; 8]);
+        let p = VariationalPlan {
+            mode: VariationalMode::PointEstimate,
+            ..plan()
+        };
+        let mut run = VariationalRun::new(&parent, &p).unwrap();
+        run.set_likelihood(1.0, 8);
+        let selection = RecordSelection::Prefix(None);
+        let outcome = run
+            .epoch(&parent, dir.path(), selection, Some(&[1.0, 3.0]), None, 1.0)
+            .unwrap();
+        assert!((proposed(outcome).sampled_loss - 3.5).abs() < 1e-12);
     }
 }

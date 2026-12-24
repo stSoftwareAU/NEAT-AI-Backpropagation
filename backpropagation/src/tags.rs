@@ -18,7 +18,7 @@ use neat_core::CreatureExport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Variational provenance entries kept on a creature.
+/// Variational provenance entries kept in full; older ones keep their run ID.
 const VARIATIONAL_HISTORY: usize = 16;
 
 /// One creature tag (NEAT-AI / `@stsoftware/tags` shape).

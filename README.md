@@ -439,7 +439,7 @@ cargo run -p neat_ai_backpropagation --release -- train \
 | ---- | ----- | ----------------------- |
 | `--variational-mode` | `ordinary`, `variational`, `jitter`, `point-estimate` | `ordinary` 3 : `variational` 1 |
 | `--variational-trainable-fraction` | (0, 1] | `0.1`, `0.25`, `1.0` |
-| `--variational-prior-scale` | (0, 1000] | `0.05`, `0.2`, `1.0` |
+| `--variational-prior-scale` | [1e-12, 1000] | `0.05`, `0.2`, `1.0` |
 | `--variational-posterior-scale` | [1e-12, 1000] | `0.001`, `0.005`, `0.02` |
 | `--variational-kl-strength` | [0, 1000000] | `0.01`, `0.1`, `1.0` |
 | `--variational-samples` | 1 to 64 | `1`, `2`, `4` |
@@ -524,12 +524,16 @@ flowchart TD
   constant neurons. At most `maxWeights` weights are trained.
 - The pathwise gradient is approximate across `IF` branch switches.
 - The step-scale ladder, a trust-region budget, cost `MAE`,
-  `disableWeightAdjustment` or no eligible weight cannot run it. A drawn mode is
+  `disableWeightAdjustment`, a non-zero L1/L2 weight decay, a `stepScale` of 0
+  or no eligible weight cannot run it. A drawn mode is
   then recorded as `constrained` to `ordinary`; an explicit non-ordinary mode is
   refused.
-- A non-ordinary mode does not use `stepScale`, `maxBacktracks`, the
-  adjustment and limit clamps, `generations`, `plankConstant` (bar the reported
-  update statistics), `disableBiasAdjustment`, the L1/L2 decays, `sparseRatio`,
+- `maximumWeightAdjustmentScale` and `limitWeightScale` bind every non-ordinary
+  mode as they do the ordinary trainer: each mean's move from the incumbent's
+  weight, then its magnitude, is clamped before the proposal.
+- A non-ordinary mode does not use `stepScale`, `maxBacktracks`, the bias
+  clamps, `generations`, `plankConstant` (bar the reported update statistics),
+  `disableBiasAdjustment`, the L1/L2 bias decays, `sparseRatio`,
   `normaliseGradients` or `trainingMutationRate`. The learning rate only counts
   through its schedule relative to the initial rate; an initial rate of 0 moves
   nothing. `jitter` ignores the rate altogether. `unusedRunOptions` in the run
@@ -559,7 +563,9 @@ run's file in place.
 | `status` | `completed`, `timedOut`, or `incomplete` (the run failed part-way) |
 | `enabled` | The effective mode was not `ordinary` |
 | `contributed` | The experiment supplied an accepted epoch |
-| `outcome` | `noCandidate`, `rejected`, `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
+| `attempts`, `unjudgedAttempts` | Candidates built, and those of them the deadline cut before a verdict |
+| `elapsedMs`, `trainingMs` | Wall time of the whole run, and up to the diagnostics |
+| `outcome` | `noCandidate` (nothing built), `unjudged` (none accepted, every candidate unjudged), `rejected` (at least one judged, none accepted), `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
 | `verifiedWinner` | `rust_scorer` over the full corpus, for both parent and exported clone, gained at least `1e-6` |
 | `heldOut`, `predictive` | Diagnostics; never used to fit or accept |
 | `diagnosticsSkipped` | Which diagnostics the deadline, a timeout or the memory limit skipped, else `null` |
@@ -571,14 +577,16 @@ run's file in place.
 [Limits](#limits) covers both; `processPeakRssKb` is what the process used.
 
 `best.json` and `journal.jsonl` are written before the diagnostics. An I/O
-error in them fails the run, leaving both on disk and the record `incomplete`.
+error in them fails the run, leaving both on disk and the record `incomplete`,
+with the run's totals and outcome.
 
 `sampledLoss` is never evidence of improvement. The corpus fingerprint covers
 file names and sizes only, not contents.
 
 When an accepted epoch came from any non-ordinary mode, the creature
 gains a `variationalBackpropagation` tag: newest entry first. The newest 16 are
-kept in full and older ones as their run ID only; none is dropped. Tags
+kept in full and older ones as their run ID only; none is dropped, and an
+unrecognised entry stays verbatim. Tags
 are excluded from the creature `uuid`, so the tag is not part of structural
 identity.
 
@@ -638,19 +646,19 @@ still "verified": a verified win on that fixture is overfitting.
 
 | arm | attempts | verified wins | total verified gain | gain/hour | mean ms | peak RSS MB | held-out parent → clone | predictive MSE | predictive std |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ordinary | 208 | 5 | 2.951e-4 | 3.036e0 | 15 | 3.8 | 0.050798 → 0.050781 | n/a | n/a |
-| jitter | 192 | 24 | 1.676e-2 | 2.483e2 | 10 | 3.7 | 0.050798 → 0.050052 | n/a | n/a |
-| point-estimate | 192 | 24 | 2.405e-1 | 2.877e3 | 13 | 3.8 | 0.050798 → 0.040908 | n/a | n/a |
-| variational | 192 | 24 | 2.395e-1 | 1.878e3 | 19 | 3.8 | 0.050798 → 0.040937 | 0.040845 | 1.620e-2 |
+| ordinary | 208 | 5 | 2.951e-4 | 2.856e0 | 16 | 3.8 | 0.050798 → 0.050781 | n/a | n/a |
+| jitter | 192 | 24 | 1.676e-2 | 2.218e2 | 11 | 3.7 | 0.050798 → 0.050052 | n/a | n/a |
+| point-estimate | 192 | 24 | 2.405e-1 | 2.144e3 | 17 | 3.8 | 0.050798 → 0.040908 | n/a | n/a |
+| variational | 192 | 24 | 2.395e-1 | 1.677e3 | 21 | 3.8 | 0.050798 → 0.040937 | 0.040845 | 1.620e-2 |
 
 `negative-control`:
 
 | arm | attempts | verified wins | total verified gain | gain/hour | mean ms | peak RSS MB | held-out parent → clone | predictive MSE | predictive std |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ordinary | 192 | 16 | 1.427e-4 | 9.158e-1 | 23 | 3.8 | 0.092716 → 0.092705 | n/a | n/a |
-| jitter | 192 | 13 | 5.170e-4 | 4.748e0 | 16 | 3.8 | 0.092716 → 0.092858 | n/a | n/a |
-| point-estimate | 192 | 11 | 1.131e-3 | 8.608e0 | 20 | 3.8 | 0.092716 → 0.093160 | n/a | n/a |
-| variational | 192 | 13 | 1.155e-3 | 6.059e0 | 29 | 3.7 | 0.092716 → 0.093080 | 0.093076 | 1.513e-2 |
+| ordinary | 192 | 16 | 1.427e-4 | 1.142e0 | 19 | 3.8 | 0.092716 → 0.092705 | n/a | n/a |
+| jitter | 192 | 13 | 5.170e-4 | 7.722e0 | 10 | 3.8 | 0.092716 → 0.092858 | n/a | n/a |
+| point-estimate | 192 | 11 | 1.131e-3 | 1.036e1 | 16 | 3.8 | 0.092716 → 0.093160 | n/a | n/a |
+| variational | 192 | 13 | 1.155e-3 | 7.993e0 | 22 | 3.8 | 0.092716 → 0.093080 | 0.093076 | 1.513e-2 |
 
 `variational` minus `point-estimate`, seed by seed (wins/ties/losses; a
 held-out win is a lower error):
@@ -660,7 +668,8 @@ held-out win is a lower error):
 | `plateau` | 8/0/16, p = 1.516e-1 | 10/0/14, p = 5.413e-1 |
 | `negative-control` | 10/10/4, p = 1.796e-1 | 17/0/7, p = 6.391e-2 |
 
-Timings and hourly rates are indicative only (shared parallel host). On
+Timings (training time, `trainingMs`) and hourly rates are indicative only
+(shared parallel host). On
 `plateau` the posterior predictive MSE (0.040845) is slightly below the
 mean-weight clone's (0.040937); on `negative-control` they barely differ
 (0.093076 and 0.093080). The real `rust_scorer` (NEAT-AI-scorer at commit
@@ -721,12 +730,12 @@ iteration makes the network worse, and those snapshots are how a failed
 fine-tune gets diagnosed gene by gene. `train` writes the same wire
 format, so a Rust epoch is as debuggable as a TypeScript one:
 
-Only an epoch that judged a candidate files a trace.
-
 | Epoch outcome | Artifact |
 | ------------- | -------- |
 | Lowered the best MSE | `<output-dir>/best-trace.json` (beside `best.json`) |
 | Did not | `<store>/failed/epoch-<N>.json` |
+
+Only an epoch that judged a candidate files a trace.
 
 The split keys off the MSE, not off the accept flag, so under
 `--accept-always` a kept-but-worse candidate is still filed as a failed

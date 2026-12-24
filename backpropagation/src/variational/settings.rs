@@ -90,7 +90,7 @@ pub struct VariationalOptions {
     /// Fraction of eligible weights to train, in (0, 1].
     #[arg(long = "variational-trainable-fraction")]
     pub trainable_fraction: Option<f64>,
-    /// Prior standard deviation about the parent weight, in (0, 1000].
+    /// Prior standard deviation about the parent weight, in [1e-12, 1000].
     #[arg(long = "variational-prior-scale")]
     pub prior_scale: Option<f64>,
     /// Initial posterior standard deviation, in [1e-12, 1000].
@@ -275,14 +275,18 @@ pub fn resolve_settings(
     run_seed: u64,
 ) -> Result<ResolvedSettings, String> {
     // NaN fails every comparison, so these also refuse it.
-    let scale = |v: f64| v > 0.0 && v <= 1000.0;
     check(
         "trainableFraction",
         options.trainable_fraction,
         |v| v > 0.0 && v <= 1.0,
         "(0, 1]",
     )?;
-    check("priorScale", options.prior_scale, scale, "(0, 1000]")?;
+    check(
+        "priorScale",
+        options.prior_scale,
+        |v| (MIN_SCALE..=1000.0).contains(&v),
+        "[1e-12, 1000]",
+    )?;
     check(
         "posteriorScale",
         options.posterior_scale,
@@ -465,7 +469,7 @@ mod tests {
             (
                 "priorScale",
                 |o, v| o.prior_scale = Some(v),
-                &[0.0, 1000.5, f64::NAN],
+                &[0.0, 9e-13, 1e-200, 1000.5, f64::NAN],
                 1000.0,
             ),
             (
@@ -486,7 +490,7 @@ mod tests {
                 "trainableFraction" => "(0, 1]",
                 "klStrength" => "[0, 1000000]",
                 "posteriorScale" => "[1e-12, 1000]",
-                _ => "(0, 1000]",
+                _ => "[1e-12, 1000]",
             };
             let mut options = VariationalOptions::ordinary();
             for &v in bad {
