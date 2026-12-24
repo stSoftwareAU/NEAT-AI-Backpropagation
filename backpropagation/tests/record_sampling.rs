@@ -11,6 +11,7 @@
 //! * accumulate and the eval MSE inside one epoch see the identical records.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::sampling::{RecordSelection, plan_record_sample};
 use neat_ai_backpropagation::trust_region::TrustRegion;
 use neat_ai_backpropagation::{
@@ -96,6 +97,7 @@ fn train_baseline_mse(
         output_weights: None,
         target_error: None,
         disable_random_samples,
+        variational: VariationalOptions::ordinary(),
     })
     .unwrap()
     .baseline

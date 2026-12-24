@@ -15,6 +15,7 @@
 #![cfg(unix)]
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::ladder::{
     DEFAULT_STEP_SCALE_LADDER, DEFAULT_STEP_SCALE_LADDER_CSV, parse_step_scale_ladder,
@@ -212,6 +213,7 @@ fn train_within(
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: &out,
         scorer: Some(&fixture.scorer),
         apply: ApplyOptions::default(),

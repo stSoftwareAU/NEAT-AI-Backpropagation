@@ -99,6 +99,7 @@ fn request(creature: &Value, data: &Path, out: &Path, options: Options) -> Value
         "epochs": options.epochs,
         "maxRecords": null,
         "seed": 1,
+        "variational": {"mode": "ordinary"},
         "disableRandomSamples": true,
         "learningRate": options.learning_rate.unwrap_or(0.01).clamp(0.001, 1.0),
         "learningRateStrategy": "fixed",

@@ -15,6 +15,7 @@
 #![cfg(unix)]
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::train::{
     AcceptReason, AcceptanceMode, DEFAULT_MIN_SCORE_IMPROVEMENT, ScorerAcceptance,
@@ -157,6 +158,7 @@ fn train_with_backtracks(
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: &out,
         scorer: with_scorer.then_some(fixture.scorer.as_path()),
         apply: ApplyOptions::default(),
@@ -512,6 +514,7 @@ fn accept_always_is_refused_under_scorer_guided_acceptance() {
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: &out,
         scorer: Some(&fixture.scorer),
         apply: ApplyOptions::default(),
@@ -587,6 +590,7 @@ fn a_failing_scorer_fails_the_run() {
         max_records: Some(1),
         seed: 1,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: &out,
         scorer: Some(&failing),
         apply: ApplyOptions::default(),

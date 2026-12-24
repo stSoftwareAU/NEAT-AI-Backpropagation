@@ -24,9 +24,12 @@
  * - A caller must probe `neat_backprop_capabilities` before it sends a deadline,
  *   and must diagnose a library that lacks the symbol. This header does not
  *   implement that fallback.
- * - A caller that sends no deadline gets the legacy behaviour from any engine.
- *   The new response fields are additive, so a caller that ignores them is
- *   unaffected.
+ * - A caller that sends no deadline gets the legacy deadline behaviour
+ *   (unbounded) from any engine. The new response fields are additive, so a
+ *   caller that ignores them is unaffected.
+ * - Issue #248: a request without a `variational` mode has one drawn (one run
+ *   in four is variational). Send "variational":{"mode":"ordinary"} to pin the
+ *   ordinary trainer, after probing for the `variational` capability.
  * - The CLI follows the same rule: an old CLI rejects `--deadline-epoch-ms` and
  *   has no `capabilities` subcommand.
  * - The README subsection "Deadline in the C ABI and CLI (issue #214)" has the
@@ -82,12 +85,17 @@ const char *neat_backprop_version(void);
  *     "requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms",
  *     "unit":"epochMilliseconds","resultFile":"result.json"},
  *     "outputWeights":{"version":1,"requestField":"outputWeights",
- *     "cliFlag":"--output-weights","costs":["MSE","RMSE"]}}}
+ *     "cliFlag":"--output-weights","costs":["MSE","RMSE"]},
+ *     "variational":{"version":1,"requestField":"variational",
+ *     "cliFlag":"--variational-mode",
+ *     "modes":["ordinary","variational","jitter","pointEstimate"],
+ *     "resultFile":"variational-run.json"}}}
  *
  * A library built before issue #214 does not export this symbol. Probe for it
  * before sending `deadlineEpochMs`, for the `cost` capability before sending
- * `cost` (NEAT-AI #4241), and for the `outputWeights` capability before
- * sending `outputWeights`.
+ * `cost` (NEAT-AI #4241), for the `outputWeights` capability before sending
+ * `outputWeights`, and for the `variational` capability before sending
+ * `variational` (issue #248).
  */
 const char *neat_backprop_capabilities(void);
 
@@ -140,7 +148,23 @@ const char *neat_backprop_capabilities(void);
  *     // One positive, finite weight per creature output: each output's squared
  *     // error is multiplied by its weight, when judging and when training.
  *     // Needs cost MSE or RMSE and acceptance "mse". null is unweighted.
- *     "outputWeights": null
+ *     "outputWeights": null,
+ *     // Bayes by Backprop experiment (#248). Every field is optional and an
+ *     // unset one is drawn; see the README for ranges and grids. A null mode
+ *     // is drawn too: send "ordinary" to pin the ordinary trainer.
+ *     "variational": {
+ *       "mode": null,              // ordinary | variational | jitter | pointEstimate
+ *       "trainableFraction": null, // (0, 1]
+ *       "priorScale": null,        // [1e-12, 1000]
+ *       "posteriorScale": null,    // [1e-12, 1000]
+ *       "klStrength": null,        // [0, 1000000]
+ *       "samples": null,           // 1..64
+ *       "maxWeights": null,        // 1..1000000; an explicit
+ *                                  // trainableFraction raises a drawn one
+ *       "seed": null,              // else "seed" when sent, else drawn
+ *       "heldOut": null            // data directory, evaluated only,
+ *                                  // checked before training
+ *     }
  *   }
  *
  * Omitted fields take the CLI `train` defaults shown above. An unknown field is
@@ -168,7 +192,8 @@ const char *neat_backprop_capabilities(void);
  *     "baselineMeasure": { "kind": "full", "mse": 0.0, "records": 0 },
  *     "bestMeasure": { "kind": "full", "mse": 0.0, "records": 0 },
  *     "acceptedEpochs": 0,
- *     "completedEpochs": 1,        // journalled non-partial epochs, even if rejected
+ *     "completedEpochs": 1,        // journalled non-partial epochs that judged a
+ *                                  // candidate, even if rejected
  *     "epochs": 1,
  *     "timedOut": false,
  *     "timeout": null,  // or {"phase": "start", "completedEpochs": 0,

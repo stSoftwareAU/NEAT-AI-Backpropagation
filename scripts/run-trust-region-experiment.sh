@@ -127,7 +127,9 @@ run_arm() {
   # Fractional seconds: `date +%s` would round a fast synthetic run to 0 and
   # make wins/hour undefined, and BSD date has no %N.
   started="$(python3 -c 'import time; print(time.time())')"
+  # Pinned (#248): an unpinned run may draw the variational arm, so arms would not compare.
   "$BIN" train "$CREATURE" "$DATA_DIR" \
+    --variational-mode ordinary \
     --epochs "$EPOCHS" \
     --max-records "$SLICE_RECORDS" \
     --seed "$SEED" \

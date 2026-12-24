@@ -22,6 +22,7 @@ pub mod trace;
 pub mod train;
 pub mod trust_region;
 pub mod validate;
+pub mod variational;
 
 pub use backprop::{
     ApplyDeltaCounts, ApplyOptions, BackpropConfig, BiasSignal, FLOAT_ABS_TOL, FLOAT_REL_TOL,
@@ -37,9 +38,9 @@ pub use deadline::{Deadline, TimeoutPhase, system_epoch_ms};
 pub use ffi::{
     AbiAcceptanceMode, AbiLearningRateStrategy, NEAT_BACKPROP_ABI_VERSION,
     NEAT_BACKPROP_ERR_INVALID_ARGUMENT, NEAT_BACKPROP_ERR_PANIC, NEAT_BACKPROP_ERR_TRAIN_FAILED,
-    NEAT_BACKPROP_OK, NeatBackpropBuffer, TrainAbiRequest, TrainAbiResponse,
-    neat_backprop_abi_version, neat_backprop_buffer_free, neat_backprop_train,
-    neat_backprop_version, train_from_json,
+    NEAT_BACKPROP_OK, NEAT_BACKPROP_VARIATIONAL_CAPABILITY_VERSION, NeatBackpropBuffer,
+    TrainAbiRequest, TrainAbiResponse, neat_backprop_abi_version, neat_backprop_buffer_free,
+    neat_backprop_train, neat_backprop_version, train_from_json,
 };
 pub use ladder::{
     DEFAULT_STEP_SCALE_LADDER, DEFAULT_STEP_SCALE_LADDER_CSV, parse_step_scale_ladder,
@@ -62,8 +63,9 @@ pub use scorer::{ScoreResult, score_creature, score_creatures};
 pub use trace::{NeuronTraceState, SynapseTraceState, build_creature_trace, write_creature_trace};
 pub use train::{
     AcceptReason, AcceptanceMode, BEST_TRACE_FILE, DEFAULT_MIN_SCORE_IMPROVEMENT,
-    DEFAULT_STEP_SCALE, FAILED_TRACE_DIR, ScorerAcceptance, TrainCandidateRecord, TrainCreature,
-    TrainEpochRecord, TrainJournalHeader, TrainRequest, TrainResult, TrainStatus,
+    DEFAULT_STEP_SCALE, FAILED_TRACE_DIR, HELD_OUT_PREDICTIVE_RECORDS, PREDICTIVE_RECORDS,
+    PREDICTIVE_SAMPLES, ScorerAcceptance, TrainCandidateRecord, TrainCreature, TrainEpochRecord,
+    TrainJournalHeader, TrainNonFiniteRecord, TrainRequest, TrainResult, TrainStatus,
     TrainTimedOutRecord, resolve_acceptance, run_train, run_train_until,
 };
 pub use trust_region::{
@@ -71,3 +73,7 @@ pub use trust_region::{
     measure_update,
 };
 pub use validate::TrainedTopology;
+pub use variational::{
+    ResolvedSettings, VARIATIONAL_RECORD_FILE, VariationalMode, VariationalOptions,
+    VariationalRunRecord, resolve_settings,
+};

@@ -13,9 +13,13 @@
 //! uuid lets the consumer derive it from the content it actually received.
 
 use crate::creature_io::ObservationWidth;
+use crate::variational::record::VARIATIONAL_TAG;
 use neat_core::CreatureExport;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Variational provenance entries kept in full; older ones keep their run ID.
+const VARIATIONAL_HISTORY: usize = 16;
 
 /// One creature tag (NEAT-AI / `@stsoftware/tags` shape).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +77,26 @@ impl CreatureMeta {
         }
     }
 
+    /// Prepend a variational run's provenance. No inherited entry is dropped:
+    /// the newest 16 are kept in full and older ones are reduced to their run
+    /// ID. An entry that is not one of ours stays verbatim.
+    pub fn record_variational_run(&mut self, entry: &str) {
+        let inherited = self
+            .tags
+            .iter()
+            .find(|t| t.name == VARIATIONAL_TAG)
+            .map(|t| t.value.clone());
+        let history: Vec<&str> = std::iter::once(entry)
+            .chain(inherited.iter().flat_map(|v| v.split(" | ")))
+            .enumerate()
+            .map(|(i, entry)| match entry.split_once(' ') {
+                Some((id, _)) if i >= VARIATIONAL_HISTORY && is_run_id(id) => id,
+                _ => entry,
+            })
+            .collect();
+        self.upsert(VARIATIONAL_TAG, history.join(" | "));
+    }
+
     /// Update score/error and stamp a run-level backpropagation summary.
     ///
     /// Only the `backpropagation` tag is ours. Never touch `lamarck` or
@@ -82,6 +106,12 @@ impl CreatureMeta {
         self.upsert("error", format!("{}", progress.error));
         self.upsert("backpropagation", backprop_progress_message(progress));
     }
+}
+
+/// `vb1-` and 16 hex digits.
+fn is_run_id(text: &str) -> bool {
+    text.strip_prefix("vb1-")
+        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Fields for the run-level backpropagation check-in summary.
@@ -258,6 +288,38 @@ mod tests {
         // that is an *input* to the creature hash — and must survive.
         assert_eq!(value["neurons"][0]["uuid"], "o1");
         assert_eq!(value["tags"][0]["name"], "name");
+    }
+
+    #[test]
+    fn variational_provenance_is_prepended_preserved_and_compacted() {
+        let mut meta = CreatureMeta::from_creature_json(TINY_TAGGED);
+        let others = meta.tags.clone();
+        meta.record_variational_run("someone else's note");
+        meta.record_variational_run("vb1-000000000000000a mode=jitter");
+        let value = |m: &CreatureMeta| m.tags.last().unwrap().value.clone();
+        assert_eq!(
+            value(&meta),
+            "vb1-000000000000000a mode=jitter | someone else's note"
+        );
+        for i in 11..30 {
+            meta.record_variational_run(&format!("vb1-{i:016x} mode=jitter"));
+        }
+        let text = value(&meta);
+        let entries: Vec<&str> = text.split(" | ").collect();
+        assert_eq!(entries.len(), 21);
+        assert_eq!(entries[0], "vb1-000000000000001d mode=jitter");
+        assert_eq!(entries[15], "vb1-000000000000000e mode=jitter");
+        assert_eq!(
+            entries[16..],
+            [
+                "vb1-000000000000000d",
+                "vb1-000000000000000c",
+                "vb1-000000000000000b",
+                "vb1-000000000000000a",
+                "someone else's note",
+            ]
+        );
+        assert_eq!(meta.tags[..others.len()], others[..]);
     }
 
     #[test]

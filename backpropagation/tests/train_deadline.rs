@@ -10,6 +10,7 @@
 #![cfg(unix)]
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::deadline::{Deadline, TimeoutPhase};
 use neat_ai_backpropagation::mse::compute_mse;
@@ -19,6 +20,7 @@ use neat_ai_backpropagation::train::{
 };
 use neat_ai_backpropagation::trust_region::TrustRegion;
 use neat_ai_backpropagation::validate::TrainedTopology;
+use neat_ai_backpropagation::variational::RunOutcome;
 use neat_ai_backpropagation::{ErrorMeasure, nearly_equal};
 use neat_core::{CreatureExport, compile_creature, parse_creature_json};
 use serde_json::Value;
@@ -137,6 +139,7 @@ fn request<'a>(
         max_records: None,
         seed: 7,
         disable_random_samples: false,
+        variational: VariationalOptions::ordinary(),
         output_dir: out,
         scorer: setup.scorer.as_deref(),
         apply: setup.apply,
@@ -1127,7 +1130,44 @@ fn a_ladder_run_stops_between_rungs() {
         run.journal.iter().all(|l| l["kind"] != "candidate"),
         "no ladder rung may be journalled"
     );
+    assert_attempts(&run, (1, 1), RunOutcome::Unjudged);
     assert_valid_topology(&run.result.creature);
+}
+
+/// Attempts, unjudged attempts and outcome of a run's record.
+fn assert_attempts(run: &Run, wanted: (u64, u64), outcome: RunOutcome) {
+    let record = &run.result.variational;
+    assert_eq!((record.attempts, record.unjudged_attempts), wanted);
+    assert_eq!(record.outcome, outcome);
+}
+
+/// A rung the MSE pre-screen dropped already has its verdict, so a stop after it
+/// counts it as judged. A vanishing first step leaves the MSE unimproved.
+#[test]
+fn a_screened_out_rung_counts_as_judged_at_a_ladder_stop() {
+    let data = corpus();
+    let stub_dir = tempdir().unwrap();
+    let (mut setup, calls) = scorer_setup(stub_dir.path(), &[1e-300, 0.005, 0.01]);
+    setup.acceptance = AcceptanceMode::Scorer(ScorerAcceptance {
+        mse_pre_screen: true,
+        ..ScorerAcceptance::default()
+    });
+
+    let entry = ladder_entry_tick(data.path(), &setup, &calls);
+    let (tick, run, _) = first_scored_tick(
+        "CandidateEvaluation between rungs",
+        data.path(),
+        &setup,
+        &calls,
+        |tick, run, count| {
+            tick > entry + SCAN_CHECKS
+                && count == 1
+                && timed_out_in(TimeoutPhase::CandidateEvaluation)(run)
+        },
+    );
+    assert_eq!(tick, entry + SCAN_CHECKS + 1, "rung 1's entry check");
+    assert_incumbent_kept(&run, TimeoutPhase::CandidateEvaluation, tick);
+    assert_attempts(&run, (1, 0), RunOutcome::Rejected);
 }
 
 /// Expiry inside rung 0's slice-MSE scan stops the ladder there (#213). The last
@@ -1172,6 +1212,7 @@ fn a_ladder_rung_is_interrupted_inside_its_scan() {
         run.journal.iter().all(|l| l["kind"] != "candidate"),
         "no rung may be journalled"
     );
+    assert_attempts(&run, (1, 1), RunOutcome::Unjudged);
     assert_valid_topology(&run.result.creature);
 }
 
@@ -1204,6 +1245,7 @@ fn a_ladder_run_does_not_launch_its_batch_scorer_after_expiry() {
         run.journal.iter().all(|l| l["kind"] != "candidate"),
         "no rung may be journalled"
     );
+    assert_attempts(&run, (3, 3), RunOutcome::Unjudged);
     assert_valid_topology(&run.result.creature);
 
     // Every ladder read, the rung entries and the in-scan batch checks alike,

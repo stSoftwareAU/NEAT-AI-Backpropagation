@@ -97,7 +97,9 @@ run_mode() {
   local mode="$1"
   echo
   echo "=== --acceptance $mode ==="
+  # Pinned (#248): an unpinned run may draw the variational arm, so arms would not compare.
   "$BIN" train "$CREATURE" "$DATA_DIR" \
+    --variational-mode ordinary \
     --epochs "$EPOCHS" \
     --max-records "$SLICE_RECORDS" \
     --seed "$SEED" \

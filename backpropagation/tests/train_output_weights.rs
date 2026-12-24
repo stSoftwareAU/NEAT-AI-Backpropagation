@@ -66,6 +66,7 @@ fn measure_only(creature: &str, data: &Path, out_dir: &Path, records: u64) -> Va
         "maxRecords": records,
         "disableRandomSamples": true,
         "seed": 7,
+        "variational": {"mode": "ordinary"},
     })
 }
 
@@ -289,6 +290,7 @@ fn run_cli(dir: &Path, data: &Path, extra: &[&str]) -> std::process::Output {
         .arg(&creature)
         .arg(data)
         .args(["--epochs", "0", "--seed", "7"])
+        .args(["--variational-mode", "ordinary"])
         .args(extra)
         .arg("--output-dir")
         .arg(dir.join("out"))

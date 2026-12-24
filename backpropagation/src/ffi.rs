@@ -37,8 +37,9 @@ use crate::train::{
     TrainCreature, TrainRequest, TrainResult, TrainStatus, resolve_acceptance, run_train_until,
 };
 use crate::trust_region::TrustRegion;
+use crate::variational::{VARIATIONAL_RECORD_FILE, VariationalMode, VariationalOptions};
 use clap::ValueEnum;
-use serde::de::{Deserializer, Error as _};
+use serde::de::{Deserializer, Error as _, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -297,6 +298,10 @@ pub struct TrainAbiRequest {
     /// every epoch. A negative or non-finite value is refused.
     #[serde(default)]
     pub target_error: Option<f64>,
+    /// Variational controls (#248). Anything left unset is drawn; send
+    /// `{"mode": "ordinary"}` for the ordinary trainer alone.
+    #[serde(default)]
+    pub variational: VariationalOptions,
 }
 
 impl Default for TrainAbiRequest {
@@ -331,6 +336,7 @@ impl Default for TrainAbiRequest {
             cost: TrainCost::Mse,
             output_weights: None,
             target_error: None,
+            variational: VariationalOptions::default(),
         }
     }
 }
@@ -396,7 +402,8 @@ impl From<ErrorMeasure> for MeasureReport {
 pub struct TimeoutReport {
     /// The trainer step at which expiry was observed.
     pub phase: TimeoutPhase,
-    /// Journalled non-partial epochs completed before the deadline.
+    /// Journalled non-partial epochs that judged a candidate (not
+    /// `nonFiniteEpoch` lines) before the deadline.
     pub completed_epochs: u64,
     /// Whether at least one epoch, full or partial, was accepted.
     pub weights_changed: bool,
@@ -453,9 +460,17 @@ pub struct TrainAbiResponse {
     pub timed_out: bool,
     /// Where and how the deadline cut the run short; `null` when it completed.
     pub timeout: Option<TimeoutReport>,
-    /// Journalled non-partial epochs, including rejected epochs and one whose
+    /// Journalled non-partial epochs that judged a candidate (not
+    /// `nonFiniteEpoch` lines), including rejected ones and one whose
     /// backtracking search was cut short by a deadline.
     pub completed_epochs: u64,
+}
+
+/// Whether a request named a `seed` at all.
+#[derive(Deserialize)]
+struct SeedProbe {
+    #[serde(default)]
+    seed: Option<IgnoredAny>,
 }
 
 /// Run one `trainDir` epoch loop described by a JSON request.
@@ -464,8 +479,14 @@ pub struct TrainAbiResponse {
 /// without going through raw pointers. Errors are returned as messages, never
 /// swallowed.
 pub fn train_from_json(request: &str) -> Result<String, String> {
-    let request: TrainAbiRequest =
-        serde_json::from_str(request).map_err(|e| format!("invalid train request JSON: {e}"))?;
+    let text = request;
+    let mut request: TrainAbiRequest =
+        serde_json::from_str(text).map_err(|e| format!("invalid train request JSON: {e}"))?;
+    // A request without `seed` still samples with the default, but the
+    // experiment draws its own.
+    let probe: SeedProbe =
+        serde_json::from_str(text).map_err(|e| format!("invalid train request JSON: {e}"))?;
+    request.variational.run_seed_missing = probe.seed.is_none();
     let response = train(&request)?;
     serde_json::to_string(&response).map_err(|e| format!("failed to encode train response: {e}"))
 }
@@ -517,6 +538,7 @@ pub fn train(request: &TrainAbiRequest) -> Result<TrainAbiResponse, String> {
             output_weights: request.output_weights.as_deref(),
             target_error: request.target_error,
             trace_store: request.trace_store.as_deref(),
+            variational: request.variational.clone(),
         },
         deadline.as_ref(),
     )?;
@@ -615,6 +637,10 @@ pub extern "C" fn neat_backprop_version() -> *const c_char {
 /// Revision of the deadline capability advertised by [`capabilities_json`] (#214).
 pub const NEAT_BACKPROP_DEADLINE_CAPABILITY_VERSION: u32 = 1;
 
+/// Revision of the variational capability advertised by [`capabilities_json`]
+/// (#248).
+pub const NEAT_BACKPROP_VARIATIONAL_CAPABILITY_VERSION: u32 = 1;
+
 /// Revision of the cost capability advertised by [`capabilities_json`]
 /// (NEAT-AI #4241).
 pub const NEAT_BACKPROP_COST_CAPABILITY_VERSION: u32 = 1;
@@ -664,6 +690,16 @@ pub fn capabilities_json() -> String {
                 "version": NEAT_BACKPROP_TARGET_ERROR_CAPABILITY_VERSION,
                 "requestField": "targetError",
                 "cliFlag": "--target-error",
+            },
+            "variational": {
+                "version": NEAT_BACKPROP_VARIATIONAL_CAPABILITY_VERSION,
+                "requestField": "variational",
+                "cliFlag": "--variational-mode",
+                "modes": VariationalMode::value_variants()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+                "resultFile": VARIATIONAL_RECORD_FILE,
             }
         }
     })

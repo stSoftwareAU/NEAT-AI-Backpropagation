@@ -323,6 +323,10 @@ therefore measured rather than full-jump:
 `BackpropConfig::default()` keeps the ±10 clamps of the TypeScript
 trainer; only the trainer CLI caps at ±1.
 
+These steps and the line search below belong to the ordinary trainer. A
+[variational epoch](#variational-weights-experiment-issue-248)
+(any non-ordinary mode) uses neither.
+
 ```mermaid
 flowchart LR
     A[accumulate epoch] --> B["apply at --step-scale (0.01)"]
@@ -357,9 +361,9 @@ cargo run -p neat_ai_backpropagation --release -- train \
 | `--trust-region-weight-l2` | off | L2 norm of the weight genes alone |
 | `--trust-region-max-genes` | off | Genes one update may move (largest kept) |
 
-- **Fixed-step parity is the default.** With no `--trust-region-*` flag the
-  candidate is exactly what the step scale alone produces, byte for byte — the
-  budget has to be asked for.
+- **Fixed-step parity is the default.** With no `--trust-region-*` flag an
+  ordinary epoch's candidate is exactly what the step scale alone produces,
+  byte for byte — the budget has to be asked for.
 - **The step scale stays an input.** The trust region only ever *shrinks* it:
   the proposal is built at `--step-scale`, measured, and re-applied at
   `step × scale` when a budget binds. It never amplifies a small step.
@@ -409,6 +413,268 @@ corpus, seed and epoch budget through an unbudgeted control arm and one arm per
 update norm, wall clock and wins/hour. Point it at production with
 `CREATURE=` / `DATA_DIR=` to choose a budget on a current production-size
 creature.
+
+### Variational weights experiment (issue #248)
+
+An experiment with Bayes by Backprop
+([Blundell et al., 2015](https://proceedings.mlr.press/v37/blundell15.html))
+inside the existing epoch loop. The ordinary trainer is the control. Only a
+deterministic mean-weight creature leaves the run; the posterior is dropped at
+the end.
+
+**This changes the default.** A `train` run (CLI or C ABI) that names no mode
+draws one per run: three in four stay `ordinary`, one in four is `variational`.
+The draw is seeded by `--variational-seed`, else the run `--seed` / `"seed"`,
+else a fresh seed that is recorded (record sampling still uses seed `1`). A
+caller that always passes the same seed therefore always draws the same arm.
+
+```bash
+cargo run -p neat_ai_backpropagation --release -- train \
+  ~/src/GRQ-cluster/network.json /tmp/grq-train-slice \
+  --variational-mode variational --seed 7 \
+  --scorer ../NEAT-AI-scorer/target/release/rust_scorer
+```
+
+| Flag | Range | Drawn from (when unset) |
+| ---- | ----- | ----------------------- |
+| `--variational-mode` | `ordinary`, `variational`, `jitter`, `point-estimate` | `ordinary` 3 : `variational` 1 |
+| `--variational-trainable-fraction` | (0, 1] | `0.1`, `0.25`, `1.0` |
+| `--variational-prior-scale` | [1e-12, 1000] | `0.05`, `0.2`, `1.0` |
+| `--variational-posterior-scale` | [1e-12, 1000] | `0.001`, `0.005`, `0.02` |
+| `--variational-kl-strength` | [0, 1000000] | `0.01`, `0.1`, `1.0` |
+| `--variational-samples` | 1 to 64 | `1`, `2`, `4` |
+| `--variational-max-weights` | 1 to 1000000 | `1024`, `4096` |
+| `--variational-seed` | 64-bit unsigned | run seed, else fresh |
+| `--variational-held-out` | data directory | none (evaluated only) |
+
+The C ABI takes the same settings as camelCase fields nested under
+`"variational"`: `mode`, `trainableFraction`, `priorScale`, `posteriorScale`,
+`klStrength`, `samples`, `maxWeights`, `seed` and `heldOut`. An out-of-range
+value is refused, even when the effective mode ignores it. The CLI mode
+`point-estimate` is `pointEstimate` in JSON, the run record and the tag.
+
+An explicit `trainableFraction` wins over a drawn `maxWeights`: the cap is
+raised to what the fraction wants (at most 1000000) and recorded as
+`constrained`. An explicit `maxWeights` still caps it, and a drawn cap still
+caps a drawn fraction.
+
+The held-out directory is checked before training: it must hold `.bin` files,
+each a non-zero whole number of records.
+
+- **Opt out** with `--variational-mode ordinary`, or
+  `"variational":{"mode":"ordinary"}`. `best.json` and `journal.jsonl` are then
+  byte-identical to the trainer without the experiment; `variational-run.json`
+  is the only extra file.
+- **Replay** with `--seed <runSeed> --variational-seed <settings.seed>` plus
+  the recorded setting values, and the same creature, data and run flags.
+- **Replay identity** (`runId`) hashes the experiment and crate versions, the
+  run seed, the effective setting values and experiment seed (not their
+  sources), the backprop config, apply options, trust region, ladder,
+  acceptance settings, `acceptAlways`, `maxBacktracks`, cost, output weights,
+  `targetError`, record sampling, epochs, the record budget, the creature text
+  and the corpus fingerprint. The deadline, output directory, scorer path,
+  trace store and held-out directory are left out.
+
+#### The model
+
+- Prior `N(m_i, s_p²)` per trained weight, centred on the parent's weight
+  `m_i`; `s_p` is the prior scale.
+- Posterior `N(μ_i, σ_i²)` with `w = μ + σε` and `σ = softplus(ρ)`. `μ` starts
+  at the parent's weight and `σ` at the posterior scale.
+- Gaussian likelihood with `τ²` fixed at the incumbent's baseline MSE.
+- Objective `J = E[mean e_r / (2τ²)] + λ·KL(q‖p) / (N·O)` over `N` records and
+  `O` outputs, where `e_r` is the record's (output-weighted) MSE and `λ` the KL
+  strength. Each minibatch keeps the same KL weight.
+- Adam updates `μ` and `ρ`. A minibatch holds at least 8 records, bar the last
+  of an epoch.
+- The forward pass is `neat-core`'s `activate_and_trace`, and its
+  `apply_derivative` is reused where it is the true derivative. Its propagate
+  loop is **not** used: it proposes target values, not `dLoss/dw`, which the
+  reparameterisation estimator needs.
+
+#### In the epoch loop
+
+- One pass over the same record sample, in at most 64 optimiser steps.
+- The mean-weight clone is judged once by the ordinary gate (slice MSE or
+  scorer), with no backtracking.
+- A rejected proposal rolls the posterior back and halves the step (`jitter`
+  keeps its step). A non-finite value also rolls back and halves the step (no
+  effect under `jitter`). That epoch journals a `nonFiniteEpoch` line with
+  `epoch` and `incumbentMse`, still honours `targetError`, and is not counted
+  in `completedEpochs`.
+- The deadline is read after each record; an unfinished minibatch is dropped,
+  and with no completed step there is no candidate.
+
+```mermaid
+flowchart TD
+    A[epoch: one pass over the sample] --> B[sample weights per minibatch]
+    B --> C[pathwise gradient → Adam step on μ, ρ]
+    C --> D[mean-weight clone]
+    D --> E{ordinary gate accepts?}
+    E -- yes --> F[keep clone and posterior]
+    E -- no --> G[roll back posterior, step ÷ 2]
+    C -- non-finite --> G
+```
+
+#### Limits
+
+- Weights only; every bias is held.
+- Never trained: frozen synapses, weights outside `--outputs-only` /
+  `--hidden-only`, `IF` condition links, and links into `STEP`, `BIPOLAR` or
+  constant neurons. At most `maxWeights` weights are trained.
+- The pathwise gradient is approximate across `IF` branch switches.
+- The step-scale ladder, a trust-region budget, cost `MAE`,
+  `disableWeightAdjustment`, a non-zero L1/L2 weight decay or no eligible weight
+  cannot run it. A drawn mode is
+  then recorded as `constrained` to `ordinary`; an explicit non-ordinary mode is
+  refused.
+- `maximumWeightAdjustmentScale` and `limitWeightScale` bind every non-ordinary
+  mode as they do the ordinary trainer: each mean's move from the incumbent's
+  weight, then its magnitude, is clamped before the proposal.
+- A non-ordinary mode does not use `stepScale`, `maxBacktracks`, the bias
+  clamps, `generations`, `plankConstant` (bar the reported update statistics),
+  `disableBiasAdjustment`, the L1/L2 bias decays, `sparseRatio`,
+  `normaliseGradients` or `trainingMutationRate`. The learning rate only counts
+  through its schedule relative to the initial rate; an initial rate of 0 moves
+  nothing. `jitter` ignores the rate altogether. `unusedRunOptions` in the run
+  record lists them.
+- The estimated memory of a training epoch may not exceed 1 GiB
+  (`MEMORY_LIMIT_BYTES`): the posterior and optimiser state twice, the minibatch
+  arrays and the compiled networks held at once (16 bytes a synapse, 192 a
+  neuron; one network for `point-estimate` and `jitter`, `samples` for
+  `variational`). Over it, drawn `samples` are lowered to fit and recorded as
+  `constrained`; explicit `samples`, or not even one sample fitting, cannot run
+  (a drawn mode is constrained to `ordinary`, an explicit one refused). A
+  posterior predictive report holds 17 networks and is skipped, with a memory
+  reason in `diagnosticsSkipped`, when it would exceed the limit.
+- Trace-store traces hold no accumulated learning for these epochs.
+
+#### Run record and provenance
+
+Each `train` run writes `<output-dir>/variational-run.json`, whatever its mode.
+A request refused before training starts writes none, and leaves any earlier
+run's file in place.
+
+| Field | Meaning |
+| ----- | ------- |
+| `runId`, `settings` | Replay identity; each value with its source (`explicit`, `drawn`, `constrained`: forced to what the run can or must honour) |
+| `noiseVariance` | The `τ²` used (at least `1e-12`) |
+| `coverage`, `usage`, `epochs` | Trained and excluded weights, work done, per-epoch results |
+| `status` | `completed`, `timedOut`, or `incomplete` (the run failed part-way) |
+| `enabled` | The effective mode was not `ordinary` |
+| `contributed` | An accepted non-ordinary epoch moved a weight off the incumbent it replaced |
+| `attempts`, `unjudgedAttempts` | Candidates built, and those of them the deadline cut before a verdict |
+| `elapsedMs`, `trainingMs` | Wall time of the whole run, and up to the diagnostics |
+| `outcome` | `noCandidate` (nothing built), `unjudged` (none accepted, every candidate unjudged), `rejected` (at least one judged, none accepted), `acceptedUnverified`, `acceptedNotVerifiedBetter` or `verifiedWinner` |
+| `verifiedWinner` | `rust_scorer` over the full corpus, for both parent and exported clone, gained at least `1e-6` |
+| `heldOut`, `predictive` | Diagnostics; never used to fit or accept |
+| `diagnosticsSkipped` | Which diagnostics the deadline, a timeout or the memory limit skipped, else `null` |
+| `unusedRunOptions` | Run options the effective mode does not use; empty for `ordinary` |
+| `usage.estimatedPeakBytes`, `usage.memoryLimitBytes` | The training-epoch memory estimate and its limit |
+| `usage.posteriorBytes`, `usage.minibatchBytes` | Posterior and optimiser state; per-sample weights, gradients and noise of a minibatch: samples × (2 × total weights + trainable) × 8 (one sample for `point-estimate`, 0 for `jitter`) |
+
+`minibatchBytes` excludes compiled networks. The 1 GiB limit under
+[Limits](#limits) covers both; `processPeakRssKb` is what the process used.
+
+`best.json` and `journal.jsonl` are written before the diagnostics. An I/O
+error in them fails the run, leaving both on disk and the record `incomplete`,
+with the run's totals and outcome.
+
+`sampledLoss` is never evidence of improvement. The corpus fingerprint covers
+file names and sizes only, not contents.
+
+When `contributed` is true (an accepted non-ordinary epoch moved a weight), the
+creature gains a `variationalBackpropagation` tag: newest entry first. The newest 16 are
+kept in full and older ones as their run ID only; none is dropped, and an
+unrecognised entry stays verbatim. Tags
+are excluded from the creature `uuid`, so the tag is not part of structural
+identity.
+
+#### Controls
+
+Neither control is ever drawn; both pass through the same gate.
+
+- `jitter` moves the chosen weights by random noise at the posterior scale, with
+  no gradient. It isolates what random moves alone get past the gate.
+- `point-estimate` has the same trainable subset, minibatches, Adam mean step
+  and KL mean term (MAP) as `variational`, but no weight noise (`ε = 0`), one
+  network per minibatch and no `ρ` step. It isolates the optimiser from the
+  weight distribution. The posterior scale only sets its step; `samples` does
+  not apply. Its `sampledLoss` is the loss at the means, and it records no `kl`
+  or `predictive`.
+
+#### Benchmark
+
+```bash
+cargo build --release -p neat_ai_backpropagation && cargo run --release \
+  -p neat_ai_backpropagation --example variational_benchmark -- \
+  [--out DIR] [--scorer PATH] [--trainer PATH] [--pairs N] [--epochs E]
+```
+
+- Two generated fixtures: `plateau` (a learnable target, from an already matured
+  creature) and `negative-control` (pure noise, so any win is luck or
+  overfitting).
+- Four arms (`ordinary`, `jitter`, `point-estimate`, `variational`) share each
+  starting creature, corpus, seed and budget, with a separate held-out set.
+  `--pairs` defaults to 24 (at most 120).
+- `variational` is compared seed by seed with each of the others on verified
+  gain, and with `point-estimate` on held-out error too, because verified gain
+  is scored on the training corpus.
+- Verdict: every comparison is paired seed by seed (more wins than losses,
+  two-sided sign test p < 0.05, ties dropped). It is a null result unless
+  `variational` beats both `ordinary` and `jitter` on verified gain. The weight
+  distribution is credited only if `variational` also beats `point-estimate`
+  in both verified gain and held-out error. Failing that, the minibatch
+  optimiser is credited if `point-estimate` itself beats both `ordinary` and
+  `jitter`; otherwise the result is unresolved, with no evidence for the
+  distribution.
+- Without `--scorer` the example scores with `neat-core`'s score formula over
+  the whole corpus.
+
+##### Results
+
+**Null result for the Bayesian question.** On `plateau`, `variational` reliably
+beats `ordinary` and `jitter` (24 wins / 0 ties / 0 losses against each), but
+`point-estimate` (same optimiser, no weight noise) does as well, so the gain
+comes from minibatch Adam on exact gradients, not from the weight distribution.
+On `negative-control`, `variational` does not reliably beat both `ordinary`
+(13/4/7, p = 2.632e-1) and `jitter` (10/7/7, p = 6.291e-1): null again. Held-out
+error rose for every non-`ordinary` arm there while training-corpus wins were
+still "verified": a verified win on that fixture is overfitting.
+
+`plateau`:
+
+| arm | attempts | verified wins | total verified gain | gain/hour | mean ms | peak RSS MB | held-out parent → clone | predictive MSE | predictive std |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ordinary | 208 | 5 | 2.951e-4 | 2.856e0 | 16 | 3.8 | 0.050798 → 0.050781 | n/a | n/a |
+| jitter | 192 | 24 | 1.676e-2 | 2.218e2 | 11 | 3.7 | 0.050798 → 0.050052 | n/a | n/a |
+| point-estimate | 192 | 24 | 2.405e-1 | 2.144e3 | 17 | 3.8 | 0.050798 → 0.040908 | n/a | n/a |
+| variational | 192 | 24 | 2.395e-1 | 1.677e3 | 21 | 3.8 | 0.050798 → 0.040937 | 0.040845 | 1.620e-2 |
+
+`negative-control`:
+
+| arm | attempts | verified wins | total verified gain | gain/hour | mean ms | peak RSS MB | held-out parent → clone | predictive MSE | predictive std |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ordinary | 192 | 16 | 1.427e-4 | 1.142e0 | 19 | 3.8 | 0.092716 → 0.092705 | n/a | n/a |
+| jitter | 192 | 13 | 5.170e-4 | 7.722e0 | 10 | 3.8 | 0.092716 → 0.092858 | n/a | n/a |
+| point-estimate | 192 | 11 | 1.131e-3 | 1.036e1 | 16 | 3.8 | 0.092716 → 0.093160 | n/a | n/a |
+| variational | 192 | 13 | 1.155e-3 | 7.993e0 | 22 | 3.8 | 0.092716 → 0.093080 | 0.093076 | 1.513e-2 |
+
+`variational` minus `point-estimate`, seed by seed (wins/ties/losses; a
+held-out win is a lower error):
+
+| fixture | verified gain | held-out error |
+| --- | --- | --- |
+| `plateau` | 8/0/16, p = 1.516e-1 | 10/0/14, p = 5.413e-1 |
+| `negative-control` | 10/10/4, p = 1.796e-1 | 17/0/7, p = 6.391e-2 |
+
+Timings (training time, `trainingMs`) and hourly rates are indicative only
+(shared parallel host). On
+`plateau` the posterior predictive MSE (0.040845) is slightly below the
+mean-weight clone's (0.040937); on `negative-control` they barely differ
+(0.093076 and 0.093080). The real `rust_scorer` (NEAT-AI-scorer at commit
+81fd11d) gave the same wins and findings. Two small synthetic fixtures
+(2 inputs, 6 hidden) say nothing about production-size creatures.
 
 ### Train record sampling (issue #77)
 
@@ -468,6 +734,8 @@ format, so a Rust epoch is as debuggable as a TypeScript one:
 | ------------- | -------- |
 | Lowered the best MSE | `<output-dir>/best-trace.json` (beside `best.json`) |
 | Did not | `<store>/failed/epoch-<N>.json` |
+
+Only an epoch that judged a candidate files a trace.
 
 The split keys off the MSE, not off the accept flag, so under
 `--accept-always` a kept-but-worse candidate is still filed as a failed
@@ -539,7 +807,7 @@ and the offending neuron or synapse index.
 flowchart TD
     A[epochs finish] --> B[validate::TrainedTopology::assert_valid]
     B -- Ok --> C[scorer → best.json → TrainResult]
-    B -- ValidationFailure --> D[run fails loudly<br/>nothing written]
+    B -- ValidationFailure --> D[run fails loudly<br/>no best.json written]
 ```
 
 `validate::TrainedTopology` pins the source creature's neuron and synapse
@@ -572,7 +840,8 @@ Two things are deliberately **not** dropped:
 
 - **`tags`** are excluded from the uuid hash, so pedigree tags
   (`name`, `lamarck`, `intelligentDesign`, …) survive the round trip
-  alongside the `score` / `error` / `backpropagation` stamps.
+  alongside the `score` / `error` / `backpropagation` stamps and the
+  `variationalBackpropagation` provenance (issue #248).
 - **Per-neuron `uuid`** is a stable identity label and an *input* to the
   creature hash, not the hash itself — it is preserved verbatim.
 
@@ -620,7 +889,9 @@ flowchart TD
 
 The chain is simplified: the record, batch and retry checks repeat.
 Any check that finds the deadline expired stops the run as `TimedOut` at
-that point.
+that point. The exception is the post-training variational diagnostics
+(issue #248): they are skipped and recorded in `diagnosticsSkipped`, and the
+status is not changed.
 
 When expiry cuts accumulation short under plain MSE acceptance, the learning
 from the records already read is applied **once**, with no backtracking. If
@@ -662,9 +933,10 @@ place of `baseline_mse` and `best_mse`:
 `TimedOut { phase, completed_epochs, weights_changed }`. The `phase` is one of
 `start`, `baselineEvaluation`, `epochStart`, `accumulation`,
 `candidateEvaluation`, `backtracking` or `scoring`. `completed_epochs` counts
-the journalled non-partial epochs, including one whose backtracking search was
-cut short; partial epochs are journalled but not counted. To tell whether a run
-timed out, read `TrainResult.status`.
+the journalled non-partial epochs that judged a candidate (not
+`nonFiniteEpoch` lines), including one whose backtracking search was cut short;
+partial epochs are journalled but not counted. To tell whether a run timed out,
+read `TrainResult.status`.
 
 A timed-out run ends `journal.jsonl` with a final line `"kind":"timedOut"`
 carrying the keys `phase`, `completedEpochs`, `weightsChanged` and
@@ -698,7 +970,8 @@ Every response and every `train` run carries the new fields:
 - `timedOut` (bool) and `timeout`, which is `null` unless the run timed out.
   Otherwise `timeout` is `{"phase", "completedEpochs", "weightsChanged",
   "deadlineEpochMs"}`.
-- `completedEpochs` counts journalled non-partial epochs, including rejected
+- `completedEpochs` counts journalled non-partial epochs that judged a
+  candidate (not `nonFiniteEpoch` lines), including rejected
   epochs and an epoch whose backtracking was cut short by the deadline. A
   deterministic rejected epoch can stop a run before the requested count.
 - `baselineMeasure` and `bestMeasure`, each one of the kinds below.
@@ -715,7 +988,8 @@ A timed-out run still returns OK with the best creature found so far. Its
 equals the input when `weightsChanged` is false.
 
 The CLI writes `<output-dir>/result.json` on every `train` run. It holds the
-same JSON object as the C ABI response. `train` leaves stdout empty. A
+same JSON object as the C ABI response. Every run also writes
+`variational-run.json` (issue #248). `train` leaves stdout empty. A
 timed-out CLI run prints a line to stderr and exits `0`. A `capabilities`
 subcommand prints the capability JSON to stdout.
 
@@ -725,7 +999,7 @@ subcommand prints the capability JSON to stdout.
 CLI prints the same JSON from `capabilities`:
 
 ```json
-{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]},"targetError":{"version":1,"requestField":"targetError","cliFlag":"--target-error"}}}
+{"abiVersion":1,"version":"<crate version>","capabilities":{"cost":{"version":1,"requestField":"cost","cliFlag":"--cost","values":["MSE","MAE","RMSE"]},"deadline":{"version":1,"requestField":"deadlineEpochMs","cliFlag":"--deadline-epoch-ms","unit":"epochMilliseconds","resultFile":"result.json"},"outputWeights":{"version":1,"requestField":"outputWeights","cliFlag":"--output-weights","costs":["MSE","RMSE"]},"targetError":{"version":1,"requestField":"targetError","cliFlag":"--target-error"},"variational":{"version":1,"requestField":"variational","cliFlag":"--variational-mode","modes":["ordinary","variational","jitter","pointEstimate"],"resultFile":"variational-run.json"}}}
 ```
 
 The ABI version stays `1`, because the change is additive. A caller must not
@@ -739,14 +1013,14 @@ flags.
 | Caller | Engine | Deadline sent | Outcome |
 | ------ | ------ | ------------- | ------- |
 | Old | Old | No, the caller cannot send one | Legacy behaviour |
-| Old | New | No, the caller does not know the field | Legacy behaviour. The new response fields are additive and ignored |
+| Old | New | No, the caller does not know the field | Legacy deadline behaviour (unbounded). The new response fields are additive and ignored. The variational mode is still drawn (issue #248) |
 | New | Old | Must not be sent. The probe finds no `neat_backprop_capabilities` symbol | The old engine rejects `deadlineEpochMs` as an unknown field. The caller must probe and diagnose. The fallback lives in the NEAT-AI adapter, not in this repository |
 | New | New | Yes, once the probe reports `deadline` version `1` | A bounded run. A timed-out run returns OK with the best creature so far |
 
 ```mermaid
 flowchart TD
     P["Caller probes capability"] --> Q{"deadline v1 reported?"}
-    Q -->|no| L["Send no deadline<br/>(legacy behaviour)"]
+    Q -->|no| L["Send no deadline<br/>(unbounded, as before)"]
     Q -->|yes| R["Send absolute deadlineEpochMs"]
     R --> S["Engine checks at the issue 213 points"]
     S --> T{"Deadline expired?"}
@@ -797,10 +1071,16 @@ flag — `epochs`, `maxRecords`, `seed`, `disableRandomSamples`,
 `maximumWeightAdjustmentScale`, `stepScale`, `trustRegion`,
 `stepScaleLadder`, `outputsOnly`, `hiddenOnly`, `acceptance`,
 `minScoreImprovement`, `msePreScreen`, `acceptAlways`, `maxBacktracks`,
-`scorer`, `traceStore` — so the sampling (#77), trace-store (#78),
+`scorer`, `traceStore`, `variational` — so the sampling (#77), trace-store (#78),
 scorer-guided acceptance (#104), step-scale ladder (#106) and
 trust-region budget (#109) work is reachable from the ABI, not only from
 the CLI. An unknown field is rejected rather than ignored.
+
+`variational` (issue #248) controls the
+[variational weights experiment](#variational-weights-experiment-issue-248).
+Omitting it does **not** keep the previous behaviour: the mode is drawn. Send
+`"variational":{"mode":"ordinary"}` to pin the ordinary trainer, and probe the
+`variational` capability first, as an older library rejects the field.
 
 `deadlineEpochMs` (issue #214) is the one optional field with no CLI
 default. It is an absolute deadline in whole milliseconds since the Unix

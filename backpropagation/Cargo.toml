@@ -1,6 +1,6 @@
 [package]
 name = "neat_ai_backpropagation"
-version = "0.1.66"
+version = "0.1.67"
 edition = "2024"
 # NEAT-AI family Rust floor (NEAT-AI-core#747); keep equal to rust-toolchain.toml.
 rust-version = "1.99"
@@ -19,6 +19,11 @@ workspace = true
 name = "neat_ai_backpropagation"
 path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
+
+# Runs the benchmark's verdict tests under plain `cargo test` (#248).
+[[example]]
+name = "variational_benchmark"
+test = true
 
 [[bin]]
 name = "neat_ai_backpropagation"

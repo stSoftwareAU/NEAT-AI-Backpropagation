@@ -3,10 +3,12 @@
 //!
 //! The failure this gate exists to stop is numeric: a gradient step that
 //! produces a non-finite bias currently escapes as a "trained" creature. The
-//! gate is at output, runs once per completed run, and refuses to write
-//! anything when it fires.
+//! gate is at output, runs once per completed run, and writes no `best.json`
+//! when it fires. Diagnostic files such as `candidate.json` and an incomplete
+//! `variational-run.json` may remain.
 
 use neat_ai_backpropagation::TrainCost;
+use neat_ai_backpropagation::VariationalOptions;
 use neat_ai_backpropagation::backprop::{ApplyOptions, BackpropConfig};
 use neat_ai_backpropagation::train::{
     AcceptanceMode, TrainCreature, TrainRequest, TrainResult, run_train,
@@ -78,6 +80,7 @@ fn train(
         max_records: None,
         seed: 1,
         disable_random_samples: true,
+        variational: VariationalOptions::ordinary(),
         output_dir: out,
         scorer: None,
         apply: ApplyOptions::default(),
@@ -126,7 +129,8 @@ fn train_refuses_to_return_a_creature_with_a_non_finite_bias() {
 
 /// A second epoch over a diverged creature never trains on its non-finite
 /// bias: neat-core's backprop loop refuses it, naming the neuron, so the run
-/// fails before the output gate and still writes nothing (neat-core #930).
+/// fails before the output gate and still writes no `best.json` (neat-core
+/// #930).
 #[test]
 fn backprop_refuses_to_train_on_a_non_finite_bias() {
     let (dir, creature_path, data) = fixture(&[(1.0, 2.0), (2.0, 4.0)]);
