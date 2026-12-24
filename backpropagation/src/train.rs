@@ -29,12 +29,15 @@ use crate::trust_region::{
     TrustRegion, TrustRegionApply, UpdateStats, apply_within_trust_region, measure_update,
 };
 use crate::validate::TrainedTopology;
+use crate::variational::settings::{MAX_WEIGHTS_CEILING, SettingSource};
 use crate::variational::{
     EpochProposal, FinishArgs, HeldOutReport, ResolvedSettings, RunBudget, RunStart, RunStatus,
     VariationalEpoch, VariationalEpochRecord, VariationalMode, VariationalOptions, VariationalPlan,
-    VariationalRun, VariationalRunRecord, corpus_identity, resolve_settings,
+    VariationalRun, VariationalRunRecord, corpus_identity, process_peak_rss_kb, resolve_settings,
 };
-use neat_core::{CreatureExport, TrainingDataConfig, compile_creature};
+use neat_core::{
+    CreatureExport, SeekingRecordReader, TrainingDataConfig, compile_creature, find_bin_files,
+};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
@@ -249,6 +252,19 @@ pub struct TrainEpochRecord {
     pub output_weights: usize,
 }
 
+/// The line of a variational epoch undone for a non-finite value. It judged no
+/// candidate, so it is not a completed epoch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainNonFiniteRecord {
+    /// Discriminator, always `"nonFiniteEpoch"`.
+    pub kind: String,
+    /// 1-based epoch index.
+    pub epoch: u64,
+    /// Error of the incumbent the epoch kept.
+    pub incumbent_mse: f64,
+}
+
 /// Source of the UUID-only creature JSON a train run starts from.
 ///
 /// The CLI hands over a path; the C ABI (issue #84) hands over the JSON text it
@@ -441,7 +457,7 @@ pub struct TrainRequest<'a> {
     pub target_error: Option<f64>,
     /// Optional NEAT-AI `traceStore` directory (issue #78).
     ///
-    /// When set, every epoch writes a `CreatureTrace`: an epoch that lowered
+    /// When set, every epoch that judged a candidate writes a `CreatureTrace`: an epoch that lowered
     /// the best MSE lands on [`BEST_TRACE_FILE`] beside `best.json`, and one
     /// that did not lands in `<store>/failed/epoch-<N>.json` — the same
     /// failed-candidate store NEAT-AI's TypeScript trainer writes.
@@ -470,12 +486,64 @@ fn resolve_variational(req: &TrainRequest<'_>) -> Result<ResolvedSettings, Strin
     if let Some(reason) = variational_conflict(req) {
         settings.constrain_to_ordinary(reason)?;
     }
-    if let Some(dir) = &req.variational.held_out
-        && corpus_identity(dir).is_none()
+    Ok(settings)
+}
+
+/// Refuse held-out data that could not be scored, before any training.
+fn validate_held_out(dir: &Path, config: &TrainingDataConfig) -> Result<(), String> {
+    if corpus_identity(dir)
+        .map_err(|e| format!("heldOut {e}"))?
+        .is_none()
     {
         return Err(format!("heldOut '{}' holds no .bin files", dir.display()));
     }
-    Ok(settings)
+    for path in find_bin_files(dir).map_err(|e| format!("heldOut '{}': {e}", dir.display()))? {
+        // Core's reader refuses a file that ends mid-record.
+        let records = SeekingRecordReader::open(&path, config.clone())
+            .map_err(|e| format!("heldOut '{}': {e}", path.display()))?
+            .total_records();
+        if records == 0 {
+            return Err(format!("heldOut '{}' holds no records", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Every input besides the settings, creature, corpus and record budget that
+/// shapes the result, for `runId`. The deadline, output directory, scorer
+/// path, trace store and held-out directory stay out.
+fn run_options(req: &TrainRequest<'_>) -> String {
+    // Destructured so that a new field has to be placed here.
+    let TrainRequest {
+        creature: _,
+        training_data: _,
+        config,
+        epochs: _,
+        max_records: _,
+        seed: _,
+        disable_random_samples,
+        output_dir: _,
+        scorer: _,
+        apply,
+        trust_region,
+        acceptance,
+        accept_always,
+        max_backtracks,
+        step_scale_ladder,
+        cost,
+        output_weights,
+        target_error,
+        trace_store: _,
+        variational: _,
+    } = req;
+    format!(
+        "{:?}",
+        (
+            (config, apply, trust_region, step_scale_ladder),
+            (acceptance, accept_always, max_backtracks),
+            (cost, output_weights, target_error, disable_random_samples),
+        )
+    )
 }
 
 /// The experiment for a non-ordinary mode. A creature it cannot train forces a
@@ -489,10 +557,18 @@ fn build_variational_run(
     if mode == VariationalMode::Ordinary {
         return Ok(None);
     }
+    // An explicit fraction wins over a drawn cap.
+    let drawn_cap = settings.max_weights.value;
+    let raise = settings.trainable_fraction.source == SettingSource::Explicit
+        && settings.max_weights.source == SettingSource::Drawn;
     let plan = VariationalPlan {
         mode,
         trainable_fraction: settings.trainable_fraction.value,
-        max_weights: settings.max_weights.value,
+        max_weights: if raise {
+            MAX_WEIGHTS_CEILING
+        } else {
+            drawn_cap
+        },
         prior_scale: settings.prior_scale.value,
         posterior_scale: settings.posterior_scale.value,
         kl_strength: settings.kl_strength.value,
@@ -502,7 +578,17 @@ fn build_variational_run(
         hidden_only: apply.hidden_only,
     };
     match VariationalRun::new(incumbent, &plan) {
-        Ok(run) => Ok(Some(run)),
+        Ok(run) => {
+            let trained = run.coverage().trainable_weights;
+            if raise && trained > drawn_cap {
+                settings.max_weights.value = trained;
+                settings.max_weights.source = SettingSource::Constrained;
+                settings.max_weights.note = Some(format!(
+                    "drew {drawn_cap}; raised to honour the explicit trainableFraction"
+                ));
+            }
+            Ok(Some(run))
+        }
         Err(error) => {
             settings.constrain_to_ordinary(&error)?;
             Ok(None)
@@ -563,7 +649,8 @@ fn epoch_record(
 }
 
 /// Parent and exported-clone error over the whole held-out directory. `None`
-/// when the deadline cut either scan short.
+/// when the deadline cut either scan short; `predictive` is `None` when it cut
+/// that report, or no `run` was given.
 fn evaluate_held_out(
     dir: &Path,
     measure: TrainMeasure<'_>,
@@ -591,15 +678,16 @@ fn evaluate_held_out(
         return Ok(None);
     };
     let predictive = match run {
-        Some(run) if !deadline.is_some_and(Deadline::expired) => Some(run.predictive(
+        Some(run) => run.predictive(
             exported,
             dir,
             selection,
             measure.effective_weights(),
             HELD_OUT_PREDICTIVE_RECORDS,
             PREDICTIVE_SAMPLES,
-        )?),
-        _ => None,
+            deadline,
+        )?,
+        None => None,
     };
     Ok(Some(HeldOutReport {
         records,
@@ -855,6 +943,12 @@ pub fn run_train_until(
     // the corpus is read.
     let measure = TrainMeasure::new(req.cost, req.output_weights);
     measure.check(incumbent.output)?;
+    if let Some(dir) = &req.variational.held_out {
+        validate_held_out(
+            dir,
+            &TrainingDataConfig::new(incumbent.input, incumbent.output),
+        )?;
+    }
     let mut variational = build_variational_run(&mut settings, &incumbent, req.apply)?;
     let mode = settings.mode.value;
     let parent = req
@@ -897,13 +991,14 @@ pub fn run_train_until(
         run_seed: req.seed,
         settings,
         creature_text: &text,
-        corpus: corpus_identity(req.training_data),
+        corpus: corpus_identity(req.training_data).map_err(|e| format!("training data {e}"))?,
         budget: RunBudget {
             epochs: req.epochs,
             max_records: req.max_records,
             selected_records: sample.as_ref().map(RecordSample::selected),
             deadline_epoch_ms: deadline.map(Deadline::epoch_ms),
         },
+        run_options: run_options(&req),
     });
     record.write(req.output_dir)?;
     let mut attempts = 0u64;
@@ -943,10 +1038,10 @@ pub fn run_train_until(
         } else {
             mse
         };
-        run.set_likelihood(tau2, records);
+        let used = run.set_likelihood(tau2, records);
         // Both of these fit the likelihood; jitter does not.
         if mode != VariationalMode::Jitter {
-            record.noise_variance = Some(tau2);
+            record.noise_variance = Some(used);
         }
     }
 
@@ -1057,6 +1152,16 @@ pub fn run_train_until(
                         non_finite: true,
                         ..VariationalEpochRecord::default()
                     });
+                    let line = TrainNonFiniteRecord {
+                        kind: "nonFiniteEpoch".into(),
+                        epoch,
+                        incumbent_mse: best_mse,
+                    };
+                    journal.push_str(&serde_json::to_string(&line).map_err(|e| e.to_string())?);
+                    journal.push('\n');
+                    if reached_target_error(req.target_error, &best) {
+                        break;
+                    }
                     continue;
                 }
             }
@@ -1486,7 +1591,8 @@ pub fn run_train_until(
         if timeout.is_some() {
             break;
         }
-        // A variational run draws fresh noise, so its retry is a new candidate.
+        // A variational run's retry is a new candidate: it draws fresh noise, or
+        // for a point estimate steps half as far.
         if variational.is_none()
             && !accepted
             && req.config.sparse_ratio >= 1.0
@@ -1579,36 +1685,9 @@ pub fn run_train_until(
         }
     }
 
-    // Diagnostics only: nothing here changes `timeout` or the creature, and an
-    // ordinary run without held-out data reads neither the clock nor the corpus.
-    if let Some(run) = &variational
-        && mode == VariationalMode::Variational
-        && timeout.is_none()
-        && !expired()
-    {
-        record.predictive = Some(run.predictive(
-            &incumbent,
-            req.training_data,
-            selection,
-            measure.effective_weights(),
-            PREDICTIVE_RECORDS,
-            PREDICTIVE_SAMPLES,
-        )?);
-    }
-    if let (Some(dir), Some(parent), None) = (&req.variational.held_out, &parent, timeout) {
-        record.held_out = evaluate_held_out(
-            dir,
-            measure,
-            parent,
-            &incumbent,
-            variational
-                .as_ref()
-                .filter(|_| mode == VariationalMode::Variational),
-            deadline,
-        )?;
-    }
     record.coverage = variational.as_ref().map(|run| run.coverage().clone());
     record.usage = variational.as_ref().map(|run| run.usage().clone());
+    let elapsed_ms = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     record.finish(FinishArgs {
         status: if timeout.is_some() {
             RunStatus::TimedOut
@@ -1616,7 +1695,7 @@ pub fn run_train_until(
             RunStatus::Completed
         },
         timeout_phase: timeout,
-        elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        elapsed_ms: elapsed_ms(),
         attempts,
         accepted_epochs,
         completed_epochs,
@@ -1632,6 +1711,53 @@ pub fn run_train_until(
     // Refuses (and writes nothing) if the width drifted or is < 1 (#92).
     let best_json = serialize_creature_with_meta(&incumbent, &meta, width)?;
     fs::write(req.output_dir.join("best.json"), &best_json).map_err(|e| e.to_string())?;
+
+    // Diagnostics only, after `best.json` so that an expiring host cannot lose
+    // it: nothing here changes `timeout` or the creature, and an ordinary run
+    // without held-out data reads neither the clock nor the corpus.
+    let posterior = variational
+        .as_ref()
+        .filter(|_| mode == VariationalMode::Variational);
+    let mut skipped = Vec::new();
+    if let Some(run) = posterior {
+        if timeout.is_none() {
+            record.predictive = run.predictive(
+                &incumbent,
+                req.training_data,
+                selection,
+                measure.effective_weights(),
+                PREDICTIVE_RECORDS,
+                PREDICTIVE_SAMPLES,
+                deadline,
+            )?;
+        }
+        if record.predictive.is_none() {
+            skipped.push("posterior predictive");
+        }
+    }
+    if let (Some(dir), Some(parent)) = (&req.variational.held_out, &parent) {
+        if timeout.is_none() {
+            record.held_out =
+                evaluate_held_out(dir, measure, parent, &incumbent, posterior, deadline)?;
+        }
+        match &record.held_out {
+            None => skipped.push("held-out evaluation"),
+            Some(report) if posterior.is_some() && report.predictive.is_none() => {
+                skipped.push("held-out posterior predictive");
+            }
+            Some(_) => {}
+        }
+    }
+    record.diagnostics_skipped = (!skipped.is_empty()).then(|| {
+        let why = if timeout.is_some() {
+            "run timed out"
+        } else {
+            "deadline expired"
+        };
+        format!("{why}: skipped {}", skipped.join(", "))
+    });
+    record.elapsed_ms = elapsed_ms();
+    record.process_peak_rss_kb = process_peak_rss_kb();
     record.write(req.output_dir)?;
     if let Some(phase) = timeout {
         let stopped = TrainTimedOutRecord {

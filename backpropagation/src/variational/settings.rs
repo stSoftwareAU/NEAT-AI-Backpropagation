@@ -71,6 +71,8 @@ pub const POSTERIOR_SCALE_GRID: [f64; 3] = [0.001, 0.005, 0.02];
 pub const KL_STRENGTH_GRID: [f64; 3] = [0.01, 0.1, 1.0];
 /// Drawn Monte Carlo sample counts.
 pub const SAMPLES_GRID: [u32; 3] = [1, 2, 4];
+/// Most trainable weights a run may have.
+pub const MAX_WEIGHTS_CEILING: usize = 1_000_000;
 /// Drawn caps on trainable weights.
 pub const MAX_WEIGHTS_GRID: [usize; 2] = [1024, 4096];
 
@@ -132,7 +134,7 @@ pub enum SettingSource {
     Explicit,
     /// Drawn from the documented grid.
     Drawn,
-    /// Drawn, then forced back because the run could not honour it.
+    /// Forced to what the run can or must honour.
     Constrained,
 }
 
@@ -300,7 +302,7 @@ pub fn resolve_settings(
     check(
         "maxWeights",
         options.max_weights,
-        |v| (1..=1_000_000).contains(&v),
+        |v| (1..=MAX_WEIGHTS_CEILING).contains(&v),
         "1..=1000000",
     )?;
 
@@ -478,27 +480,36 @@ mod tests {
             ),
         ];
         for (name, set, bad, good) in floats {
+            let range = match name {
+                "trainableFraction" => "(0, 1]",
+                "klStrength" => "[0, 1000000]",
+                _ => "(0, 1000]",
+            };
             let mut options = VariationalOptions::ordinary();
             for &v in bad {
                 set(&mut options, v);
                 let err = resolve_settings(&options, 1).unwrap_err();
-                assert!(err.contains(name), "{err}");
+                assert_eq!(err, format!("{name} {v} is out of range {range}"));
             }
             set(&mut options, good);
             assert!(resolve_settings(&options, 1).is_ok());
         }
-        for (samples, max_weights, name) in [
-            (Some(0), None, "samples"),
-            (Some(65), None, "samples"),
-            (None, Some(0), "maxWeights"),
-            (None, Some(1_000_001), "maxWeights"),
+        for (samples, max_weights, message) in [
+            (Some(0), None, "samples 0 is out of range 1..=64"),
+            (Some(65), None, "samples 65 is out of range 1..=64"),
+            (None, Some(0), "maxWeights 0 is out of range 1..=1000000"),
+            (
+                None,
+                Some(1_000_001),
+                "maxWeights 1000001 is out of range 1..=1000000",
+            ),
         ] {
             let options = VariationalOptions {
                 samples,
                 max_weights,
                 ..Default::default()
             };
-            assert!(resolve_settings(&options, 1).unwrap_err().contains(name));
+            assert_eq!(resolve_settings(&options, 1).unwrap_err(), message);
         }
         let options = VariationalOptions {
             samples: Some(64),

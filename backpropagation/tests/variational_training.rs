@@ -147,6 +147,7 @@ struct Knobs<'a> {
     ladder: &'a [f64],
     trust_region: TrustRegion,
     disable_random_samples: bool,
+    target_error: Option<f64>,
 }
 
 impl<'a> Knobs<'a> {
@@ -162,6 +163,7 @@ impl<'a> Knobs<'a> {
             ladder: &[],
             trust_region: TrustRegion::default(),
             disable_random_samples: false,
+            target_error: None,
         }
     }
 }
@@ -196,7 +198,7 @@ fn train_within(
             step_scale_ladder: knobs.ladder,
             cost: knobs.cost,
             output_weights: None,
-            target_error: None,
+            target_error: knobs.target_error,
             trace_store: None,
             variational: knobs.variational,
         },
@@ -341,13 +343,34 @@ fn a_run_replays_from_its_seed_and_from_its_recorded_values() {
             extra.extend([flag, v.as_str()]);
         }
         extra.extend(["--variational-seed", &seed_flag]);
-        let (_, best, _) = cli_ok(&fixture, out, &extra);
-        weights(&parse_creature_json(&best).unwrap())
+        let (record, best, _) = cli_ok(&fixture, out, &extra);
+        (
+            record["runId"].clone(),
+            weights(&parse_creature_json(&best).unwrap()),
+        )
     };
     let original = weights(&parse_creature_json(&first_best).unwrap());
     assert_ne!(original, weights(&source()));
-    assert_eq!(replay(seed, "c"), original);
-    assert_ne!(replay(seed + 1, "d"), original);
+    let (id, replayed) = replay(seed, "c");
+    assert_eq!(id, first["runId"]);
+    assert_eq!(replayed, original);
+    let (id, replayed) = replay(seed + 1, "d");
+    assert_ne!(id, first["runId"]);
+    assert_ne!(replayed, original);
+}
+
+#[test]
+fn the_run_id_follows_the_run_options() {
+    let fixture = Fixture::new();
+    let id = |out: &str, extra: &[&str]| {
+        let mut args = vec!["--seed", "5", "--variational-mode", "ordinary"];
+        args.extend(extra);
+        cli_ok(&fixture, out, &args).0["runId"].clone()
+    };
+    let plain = id("a", &[]);
+    assert_eq!(id("b", &[]), plain);
+    assert_ne!(id("c", &["--outputs-only"]), plain);
+    assert_ne!(id("d", &["--learning-rate", "0.5"]), plain);
 }
 
 #[test]
@@ -372,13 +395,21 @@ fn invalid_input_is_refused_by_name_on_both_surfaces() {
     let fixture = Fixture::new();
     let output = cli(&fixture, "bad", &["--variational-prior-scale", "0"]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("priorScale"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("priorScale 0 is out of range (0, 1000]"),
+        "{stderr}"
+    );
     assert!(!fixture.path("bad/best.json").exists());
 
     for (variational, named) in [
-        (json!({"priorScale": -1.0}), "priorScale"),
-        (json!({"samples": 65}), "samples"),
-        (json!({"priorScal": 1.0}), "priorScal"),
+        (
+            json!({"priorScale": -1.0}),
+            "priorScale -1 is out of range (0, 1000]",
+        ),
+        (json!({"samples": 65}), "samples 65 is out of range 1..=64"),
+        (json!({"priorScal": 1.0}), "unknown field `priorScal`"),
+        (json!({"mode": "bayes"}), "unknown variant `bayes`"),
     ] {
         let err = train_from_json(&request(&fixture, "abi", variational).to_string()).unwrap_err();
         assert!(err.contains(named), "{err}");
@@ -710,10 +741,109 @@ fn held_out_data_is_reported_and_never_changes_the_result() {
     assert_eq!(report.clone_error, mse(&with.creature, &held));
     assert_eq!(report.predictive.unwrap().records, 64);
 
-    let mut options = VariationalOptions::ordinary();
-    options.held_out = Some(fixture.path("nowhere"));
-    let err = train(&fixture, Knobs::new("c", options)).unwrap_err();
+    let refused = |name: &str, out: &str| {
+        let mut options = VariationalOptions::ordinary();
+        options.held_out = Some(fixture.path(name));
+        let err = train(&fixture, Knobs::new(out, options)).unwrap_err();
+        assert!(!fixture.path(out).join("best.json").exists());
+        err
+    };
+    let err = refused("nowhere", "c");
+    assert!(
+        err.contains("nowhere") && err.contains("No such file or directory"),
+        "{err}"
+    );
+    fs::create_dir(fixture.path("empty")).unwrap();
+    let err = refused("empty", "d");
     assert!(err.contains("holds no .bin files"), "{err}");
+}
+
+#[test]
+fn a_misaligned_or_empty_held_out_file_is_refused_before_training() {
+    let fixture = Fixture::new();
+    // A record is two inputs and one output: twelve bytes.
+    for (name, bytes) in [("odd", 13), ("zero", 0)] {
+        let held = fixture.path(name);
+        write_records(&held, 5);
+        fs::write(held.join("7.bin"), vec![0u8; bytes]).unwrap();
+        let mut options = explicit(VariationalMode::Variational);
+        options.held_out = Some(held);
+        let out = format!("{name}-out");
+        let err = train(&fixture, Knobs::new(&out, options)).unwrap_err();
+        assert!(err.contains("7.bin"), "{err}");
+        assert!(!fixture.path(&out).join("best.json").exists());
+        assert!(!fixture.path(&out).join("journal.jsonl").exists());
+    }
+}
+
+/// A variational run with held-out data under a clock that advances one
+/// millisecond per read: the record, the reads, and whether `best.json` was on
+/// disk at the last one.
+fn diagnose_at_tick(fixture: &Fixture, out: &str, tick: u64) -> (Value, u64, bool) {
+    let best = fixture.path(out).join("best.json");
+    let (reads, best_seen) = (Cell::new(0u64), Cell::new(false));
+    let deadline = Deadline::with_clock(tick, || {
+        reads.set(reads.get() + 1);
+        best_seen.set(best.exists());
+        reads.get()
+    });
+    let mut options = explicit(VariationalMode::Variational);
+    options.held_out = Some(fixture.path("held"));
+    train_within(fixture, Knobs::new(out, options), Some(&deadline)).unwrap();
+    drop(deadline);
+    let record = read_json(&fixture.path(out).join("variational-run.json"));
+    (record, reads.get(), best_seen.get())
+}
+
+#[test]
+fn a_deadline_in_the_diagnostics_is_recorded_and_is_not_a_timeout() {
+    let fixture = Fixture::new();
+    write_records(&fixture.path("held"), 5);
+    let (record, total, best_seen) = diagnose_at_tick(&fixture, "full", u64::MAX);
+    assert_eq!(record.get("diagnosticsSkipped"), Some(&Value::Null));
+    assert_eq!(record["heldOut"]["predictive"]["records"], 64);
+    assert!(best_seen, "best.json must be written before the diagnostics");
+
+    // From the end: 64 held-out predictive reads, two clone and two parent
+    // scan batches, then 64 training predictive reads.
+    for (out, back, predictive, held_out, reason) in [
+        (
+            "held-predictive",
+            10,
+            true,
+            true,
+            "deadline expired: skipped held-out posterior predictive",
+        ),
+        (
+            "held-scan",
+            65,
+            true,
+            false,
+            "deadline expired: skipped held-out evaluation",
+        ),
+        (
+            "predictive",
+            100,
+            false,
+            false,
+            "deadline expired: skipped posterior predictive, held-out evaluation",
+        ),
+    ] {
+        let (record, _, best_seen) = diagnose_at_tick(&fixture, out, total - back);
+        assert_eq!(record["status"], "completed", "{out}");
+        assert_eq!(!record["predictive"].is_null(), predictive, "{out}");
+        assert_eq!(!record["heldOut"].is_null(), held_out, "{out}");
+        assert!(record["heldOut"]["predictive"].is_null(), "{out}");
+        assert_eq!(record["diagnosticsSkipped"], reason, "{out}");
+        assert!(best_seen, "{out}");
+    }
+
+    let (record, _, _) = diagnose_at_tick(&fixture, "start", 0);
+    assert_eq!(record["status"], "timedOut");
+    assert_eq!(
+        record["diagnosticsSkipped"],
+        "run timed out: skipped posterior predictive, held-out evaluation"
+    );
 }
 
 #[test]
@@ -834,4 +964,143 @@ fn an_abi_request_without_a_seed_draws_one_and_the_capability_is_advertised() {
             serde_json::from_str(&body).unwrap_or_else(|e| panic!("{mode}: {e}"));
         assert_eq!(parsed.variational.mode, options.mode);
     }
+}
+
+#[test]
+fn a_non_finite_epoch_still_honours_the_target_error() {
+    let mut creature = creature_json();
+    creature["synapses"][0]["weight"] = json!(1e39);
+    let fixture = Fixture::with(&creature);
+    let mut knobs = Knobs::new("out", explicit(VariationalMode::Variational));
+    knobs.epochs = 3;
+    knobs.target_error = Some(1e9);
+    let result = train(&fixture, knobs).unwrap();
+    assert_eq!(result.variational.epochs.len(), 1);
+    assert_eq!(result.completed_epochs, 0);
+    let journal = fs::read_to_string(fixture.path("out/journal.jsonl")).unwrap();
+    let line: Value = serde_json::from_str(journal.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(
+        line,
+        json!({
+            "kind": "nonFiniteEpoch",
+            "epoch": 1,
+            "incumbentMse": result.baseline.full_mse().unwrap(),
+        })
+    );
+}
+
+#[test]
+fn a_zero_error_baseline_records_the_floored_noise_variance() {
+    let fixture = Fixture::with(&json!({
+        "input": 2, "output": 1, "forwardOnly": true,
+        "neurons": [{"type": "output", "uuid": "o1", "bias": 0.0, "squash": "IDENTITY"}],
+        "synapses": [
+            {"fromUUID": "input-0", "toUUID": "o1", "weight": 0.5},
+            {"fromUUID": "input-1", "toUUID": "o1", "weight": 0.25}
+        ]
+    }));
+    let bytes: Vec<u8> = [1.0f32, 2.0, 1.0, -2.0, 4.0, 0.0]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    fs::write(fixture.data.join("0.bin"), bytes).unwrap();
+    let knobs = Knobs::new("out", explicit(VariationalMode::Variational));
+    let result = train(&fixture, knobs).unwrap();
+    assert_eq!(result.baseline.full_mse(), Some(0.0));
+    assert_eq!(result.variational.noise_variance, Some(1e-12));
+}
+
+#[test]
+fn an_rmse_run_fits_the_likelihood_to_the_squared_baseline() {
+    let fixture = Fixture::new();
+    let mut knobs = Knobs::new("out", explicit(VariationalMode::Variational));
+    knobs.cost = TrainCost::Rmse;
+    let result = train(&fixture, knobs).unwrap();
+    let rmse = result.baseline.full_mse().unwrap();
+    assert!(rmse > 0.0 && rmse < 1.0);
+    assert_eq!(result.variational.noise_variance, Some(rmse * rmse));
+}
+
+#[test]
+fn usage_reports_the_memory_held_during_a_minibatch() {
+    let fixture = Fixture::new();
+    // Samples x (2 x 4 weights + 4 trainable) x 8 bytes.
+    for (mode, bytes) in [
+        (VariationalMode::Variational, 384),
+        (VariationalMode::PointEstimate, 96),
+        (VariationalMode::Jitter, 0),
+    ] {
+        let out = mode.to_string();
+        train(&fixture, Knobs::new(&out, explicit(mode))).unwrap();
+        let record = read_json(&fixture.path(&out).join("variational-run.json"));
+        assert_eq!(record["usage"]["minibatchBytes"], bytes, "{mode}");
+    }
+}
+
+/// More eligible weights than any drawn cap.
+const WIDE: usize = 4200;
+
+fn wide_fixture() -> Fixture {
+    let synapses: Vec<Value> = (0..WIDE)
+        .map(|i| json!({"fromUUID": format!("input-{i}"), "toUUID": "o1", "weight": 1e-4}))
+        .collect();
+    let fixture = Fixture::with(&json!({
+        "input": WIDE, "output": 1, "forwardOnly": true,
+        "neurons": [{"type": "output", "uuid": "o1", "bias": 0.0, "squash": "IDENTITY"}],
+        "synapses": synapses,
+    }));
+    let bytes: Vec<u8> = (0..8 * (WIDE + 1))
+        .flat_map(|i| ((i % 7) as f32 * 0.01).to_le_bytes())
+        .collect();
+    fs::write(fixture.data.join("0.bin"), bytes).unwrap();
+    fixture
+}
+
+#[test]
+fn an_explicit_fraction_raises_a_drawn_cap_and_no_other() {
+    let fixture = wide_fixture();
+    let run = |out: &str, trainable_fraction, max_weights, seed| {
+        let options = VariationalOptions {
+            mode: Some(VariationalMode::Jitter),
+            posterior_scale: Some(0.001),
+            trainable_fraction,
+            max_weights,
+            seed: Some(seed),
+            ..VariationalOptions::default()
+        };
+        let drawn = resolve_settings(
+            &VariationalOptions {
+                seed: Some(seed),
+                ..VariationalOptions::default()
+            },
+            7,
+        )
+        .unwrap()
+        .max_weights
+        .value;
+        assert!(drawn < WIDE);
+        train(&fixture, Knobs::new(out, options)).unwrap();
+        let record = read_json(&fixture.path(out).join("variational-run.json"));
+        (record, drawn)
+    };
+
+    let (record, drawn) = run("raised", Some(1.0), None, 3);
+    assert_eq!(record["coverage"]["trainableWeights"], WIDE);
+    assert_eq!(record["coverage"]["limitedByMaxWeights"], false);
+    assert_eq!(record["settings"]["maxWeights"]["value"], WIDE);
+    assert_eq!(record["settings"]["maxWeights"]["source"], "constrained");
+    assert_eq!(
+        record["settings"]["maxWeights"]["note"],
+        format!("drew {drawn}; raised to honour the explicit trainableFraction")
+    );
+
+    let (record, _) = run("capped", Some(1.0), Some(1024), 3);
+    assert_eq!(record["coverage"]["trainableWeights"], 1024);
+    assert_eq!(record["settings"]["maxWeights"]["source"], "explicit");
+
+    let seed = seed_drawing(|s| s.trainable_fraction.value == 1.0);
+    let (record, drawn) = run("drawn", None, None, seed);
+    assert_eq!(record["coverage"]["trainableWeights"], drawn);
+    assert_eq!(record["coverage"]["limitedByMaxWeights"], true);
+    assert_eq!(record["settings"]["maxWeights"]["source"], "drawn");
 }

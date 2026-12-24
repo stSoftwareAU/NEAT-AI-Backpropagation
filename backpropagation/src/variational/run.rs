@@ -95,6 +95,12 @@ pub struct RunUsage {
     pub rejected_rollbacks: u64,
     /// Bytes of posterior and optimiser state (the epoch snapshot doubles it).
     pub posterior_bytes: u64,
+    /// Bytes of per-sample weights, gradients and noise held during a
+    /// minibatch: samples × (2 × total weights + trainable) × 8, with one
+    /// sample for a point estimate and 0 for jitter. Excludes the compiled
+    /// networks, which `processPeakRssKb` covers. `maxWeights` does not bound
+    /// it, as it grows with the creature's total weights.
+    pub minibatch_bytes: u64,
 }
 
 /// One epoch's proposal.
@@ -238,6 +244,13 @@ impl VariationalRun {
         eligible.truncate(count);
         eligible.sort_unstable();
 
+        let samples = match plan.mode {
+            VariationalMode::Jitter => 0,
+            VariationalMode::PointEstimate => 1,
+            _ => plan.samples.max(1) as usize,
+        };
+        let held = samples * (2 * coverage.total_weights + count);
+
         let means = eligible
             .iter()
             .map(|&i| creature.synapses[i].weight)
@@ -252,6 +265,7 @@ impl VariationalRun {
             // Means, rhos, prior means and two Adam moments for two vectors.
             usage: RunUsage {
                 posterior_bytes: (count * 7 * size_of::<f64>()) as u64,
+                minibatch_bytes: (held * size_of::<f64>()) as u64,
                 ..RunUsage::default()
             },
             noise_variance: None,
@@ -275,10 +289,13 @@ impl VariationalRun {
         &self.usage
     }
 
-    /// Fix `τ²` (the incumbent's baseline MSE) and `N`.
-    pub fn set_likelihood(&mut self, noise_variance: f64, records: u64) {
-        self.noise_variance = Some(noise_variance.max(1e-12));
+    /// Fix `τ²` (the incumbent's baseline MSE) and `N`, returning the `τ²`
+    /// used: at least `1e-12`.
+    pub fn set_likelihood(&mut self, noise_variance: f64, records: u64) -> f64 {
+        let used = noise_variance.max(1e-12);
+        self.noise_variance = Some(used);
         self.records = records;
+        used
     }
 
     /// Run one epoch from `incumbent`.
@@ -362,6 +379,7 @@ impl VariationalRun {
 
     /// Posterior predictive diagnostics for `creature` over at most
     /// `max_records` of the selection. Leaves the training state untouched.
+    /// The deadline is read once per record; `None` when it expires.
     ///
     /// # Errors
     /// Unreadable data or no records.
@@ -373,7 +391,8 @@ impl VariationalRun {
         output_weights: Option<&[f32]>,
         max_records: u64,
         samples: u32,
-    ) -> Result<PredictiveReport, String> {
+        deadline: Option<&Deadline<'_>>,
+    ) -> Result<Option<PredictiveReport>, String> {
         self.check_topology(creature)?;
         let samples = samples.max(1);
         let measure = TrainMeasure::new(TrainCost::Mse, output_weights);
@@ -397,6 +416,9 @@ impl VariationalRun {
         let mut average = vec![0.0f32; outputs];
         let (mut count, mut predictive, mut mean_weight, mut variance) = (0u64, 0.0, 0.0, 0.0);
         while count < max_records && cursor.next_into(&mut record)? {
+            if deadline.is_some_and(Deadline::expired) {
+                return Ok(None);
+            }
             mean_network.activate_into(&record.inputs, &mut point);
             for (network, out) in networks.iter_mut().zip(&mut drawn) {
                 network.activate_into(&record.inputs, out);
@@ -419,13 +441,13 @@ impl VariationalRun {
             return Err("no training records read".into());
         }
         let n = count as f64;
-        Ok(PredictiveReport {
+        Ok(Some(PredictiveReport {
             records: count,
             samples,
             posterior_predictive_mse: predictive / n,
             mean_weight_mse: mean_weight / n,
             predictive_std: (variance / (n * outputs as f64)).sqrt(),
-        })
+        }))
     }
 
     fn check_topology(&self, creature: &CreatureExport) -> Result<(), String> {
@@ -857,7 +879,9 @@ mod tests {
                     None,
                     6,
                     16,
+                    None,
                 )
+                .unwrap()
                 .unwrap()
         };
         let tight = report(1e-9);

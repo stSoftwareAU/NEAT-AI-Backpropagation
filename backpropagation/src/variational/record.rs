@@ -7,7 +7,7 @@ use crate::variational::settings::{ResolvedSettings, VariationalMode};
 use neat_core::find_bin_files;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// File the run record is written to, in the output directory.
 pub const VARIATIONAL_RECORD_FILE: &str = "variational-run.json";
@@ -118,7 +118,8 @@ pub struct VariationalRunRecord {
     pub experiment_version: u32,
     /// Crate version.
     pub crate_version: String,
-    /// Deterministic identifier: a replay has the same one.
+    /// Deterministic identifier of what shapes the result (see
+    /// [`VariationalRunRecord::new`]): a replay has the same one.
     pub run_id: String,
     /// The run's seed.
     pub run_seed: u64,
@@ -173,6 +174,8 @@ pub struct VariationalRunRecord {
     pub predictive: Option<PredictiveReport>,
     /// Held-out evaluation.
     pub held_out: Option<HeldOutReport>,
+    /// Which diagnostics the deadline cut or stopped from starting, and why.
+    pub diagnostics_skipped: Option<String>,
 }
 
 /// What is known when a run starts.
@@ -188,6 +191,8 @@ pub struct RunStart<'a> {
     pub corpus: Option<CorpusIdentity>,
     /// Budget.
     pub budget: RunBudget,
+    /// Every other input that shapes the result.
+    pub run_options: String,
 }
 
 /// What is known when a run ends.
@@ -226,23 +231,31 @@ pub fn fingerprint(bytes: &[u8]) -> String {
 }
 
 /// Identify a corpus by its `.bin` file names and sizes, not their contents.
-pub fn corpus_identity(dir: &Path) -> Option<CorpusIdentity> {
-    let paths = find_bin_files(dir).ok().filter(|p| !p.is_empty())?;
+/// `None` when the directory holds no `.bin` file.
+///
+/// # Errors
+/// A directory or file that cannot be read, named with the cause.
+pub fn corpus_identity(dir: &Path) -> Result<Option<CorpusIdentity>, String> {
+    let at = |path: &Path, e: &dyn std::fmt::Display| format!("'{}': {e}", path.display());
+    // Core lists a missing directory as empty, so open it first.
+    fs::read_dir(dir).map_err(|e| at(dir, &e))?;
+    let paths = find_bin_files(dir).map_err(|e| at(dir, &e))?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
     let mut listing = String::new();
     let mut bytes = 0;
     for path in &paths {
-        let size = fs::metadata(path).ok()?.len();
+        let size = fs::metadata(path).map_err(|e| at(path, &e))?.len();
         bytes += size;
-        listing.push_str(&format!(
-            "{}\0{size}\0",
-            path.file_name()?.to_string_lossy()
-        ));
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        listing.push_str(&format!("{name}\0{size}\0"));
     }
-    Some(CorpusIdentity {
+    Ok(Some(CorpusIdentity {
         files: paths.len() as u64,
         bytes,
         fingerprint: fingerprint(listing.as_bytes()),
-    })
+    }))
 }
 
 /// Peak resident set size in kB (`VmHWM`), where `/proc` provides it.
@@ -254,6 +267,13 @@ pub fn process_peak_rss_kb() -> Option<u64> {
 
 impl VariationalRunRecord {
     /// A record for a run that has just started.
+    ///
+    /// `run_id` hashes the experiment and crate versions, the run seed, the
+    /// effective setting values (mode, the six values and the experiment seed,
+    /// never where they came from), [`RunStart::run_options`], the creature
+    /// text, the corpus fingerprint and the record budget. The deadline,
+    /// output directory, scorer path, trace store and held-out directory are
+    /// left out.
     pub fn new(start: RunStart<'_>) -> Self {
         let RunStart {
             run_seed,
@@ -261,14 +281,38 @@ impl VariationalRunRecord {
             creature_text,
             corpus,
             budget,
+            run_options,
         } = start;
         let crate_version = env!("CARGO_PKG_VERSION").to_string();
+        // Values only, so a replay passing them explicitly keeps the id.
+        let ResolvedSettings {
+            mode,
+            trainable_fraction,
+            prior_scale,
+            posterior_scale,
+            kl_strength,
+            samples,
+            max_weights,
+            seed,
+            seed_source: _,
+        } = &settings;
+        let values = serde_json::json!([
+            mode.value,
+            trainable_fraction.value,
+            prior_scale.value,
+            posterior_scale.value,
+            kl_strength.value,
+            samples.value,
+            max_weights.value,
+            seed,
+        ]);
         // The deadline is a wall-clock instant, so it would change on replay.
         let identity = serde_json::json!([
             EXPERIMENT_VERSION,
             crate_version,
             run_seed,
-            settings,
+            values,
+            run_options,
             creature_text,
             corpus.as_ref().map(|c| &c.fingerprint),
             [
@@ -309,6 +353,7 @@ impl VariationalRunRecord {
             score_gain: None,
             predictive: None,
             held_out: None,
+            diagnostics_skipped: None,
         }
     }
 
@@ -341,18 +386,17 @@ impl VariationalRunRecord {
         self.verified_winner = self.outcome == RunOutcome::VerifiedWinner;
     }
 
-    /// Write the record into `output_dir`, returning its path.
+    /// Write the record into `output_dir`.
     ///
     /// # Errors
     /// Serialisation or I/O failure.
-    pub fn write(&self, output_dir: &Path) -> Result<PathBuf, String> {
+    pub fn write(&self, output_dir: &Path) -> Result<(), String> {
         let path = output_dir.join(VARIATIONAL_RECORD_FILE);
         let mut text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         text.push('\n');
         fs::create_dir_all(output_dir)
             .and_then(|()| fs::write(&path, text))
-            .map_err(|e| format!("variational record '{}': {e}", path.display()))?;
-        Ok(path)
+            .map_err(|e| format!("variational record '{}': {e}", path.display()))
     }
 
     /// Compact one-line provenance for the creature tag. Only settings the
@@ -417,6 +461,7 @@ mod tests {
                 epochs: 4,
                 ..Default::default()
             },
+            run_options: String::new(),
         })
     }
 
@@ -481,8 +526,8 @@ mod tests {
     fn the_record_round_trips_and_names_no_improvement() {
         let dir = tempfile::tempdir().unwrap();
         let r = record(VariationalMode::Variational, 1);
-        let path = r.write(dir.path()).unwrap();
-        let text = fs::read_to_string(path).unwrap();
+        r.write(dir.path()).unwrap();
+        let text = fs::read_to_string(dir.path().join(VARIATIONAL_RECORD_FILE)).unwrap();
         assert_eq!(
             serde_json::from_str::<VariationalRunRecord>(&text).unwrap(),
             r
@@ -494,14 +539,17 @@ mod tests {
     #[test]
     fn corpus_identity_follows_names_and_sizes() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(corpus_identity(dir.path()), None);
+        assert_eq!(corpus_identity(dir.path()), Ok(None));
+        let err = corpus_identity(&dir.path().join("nowhere")).unwrap_err();
+        assert!(
+            err.contains("nowhere") && err.contains("No such file or directory"),
+            "{err}"
+        );
         fs::write(dir.path().join("0.bin"), [0u8; 8]).unwrap();
-        let first = corpus_identity(dir.path()).unwrap();
+        let identity = || corpus_identity(dir.path()).unwrap().unwrap();
+        let first = identity();
         assert_eq!((first.files, first.bytes), (1, 8));
         fs::write(dir.path().join("0.bin"), [0u8; 12]).unwrap();
-        assert_ne!(
-            corpus_identity(dir.path()).unwrap().fingerprint,
-            first.fingerprint
-        );
+        assert_ne!(identity().fingerprint, first.fingerprint);
     }
 }
