@@ -651,7 +651,7 @@ fn build_variational_run(
         outputs_only: apply.outputs_only,
         hidden_only: apply.hidden_only,
     };
-    match VariationalRun::within(incumbent, &plan, limit) {
+    match VariationalRun::new(incumbent, &plan, limit) {
         Ok(run) => {
             let trained = run.coverage().trainable_weights;
             if mode == VariationalMode::Variational && run.samples() < settings.samples.value {

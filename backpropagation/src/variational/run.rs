@@ -269,16 +269,12 @@ pub struct VariationalRun {
 
 impl VariationalRun {
     /// Choose the trainable weights and start the posterior at the creature.
+    /// `limit` is the most the memory estimate may reach,
+    /// [`MEMORY_LIMIT_BYTES`] in production.
     ///
     /// # Errors
-    /// An unusable creature, no eligible weights, or an estimate over the
-    /// memory limit.
-    pub fn new(creature: &CreatureExport, plan: &VariationalPlan) -> Result<Self, String> {
-        Self::within(creature, plan, MEMORY_LIMIT_BYTES)
-    }
-
-    /// [`Self::new`] under a memory limit of `limit` bytes.
-    pub(crate) fn within(
+    /// An unusable creature, no eligible weights, or an estimate over `limit`.
+    pub fn new(
         creature: &CreatureExport,
         plan: &VariationalPlan,
         limit: u64,
@@ -924,7 +920,7 @@ mod tests {
     #[test]
     fn the_linear_estimator_matches_the_hand_formula_and_the_objective() {
         let parent = creature(LINEAR);
-        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        let mut run = VariationalRun::new(&parent, &plan(), MEMORY_LIMIT_BYTES).unwrap();
         run.state.posterior.mean[0] = 0.75;
         let rows = [(1.0, 2.0), (-0.5, -1.0), (2.0, 3.0)];
         let (tau2, lambda, eps) = (0.5, 0.1, 0.8);
@@ -969,7 +965,7 @@ mod tests {
 
     #[test]
     fn optimising_recovers_the_conjugate_posterior() {
-        let mut run = VariationalRun::new(&creature(LINEAR), &plan()).unwrap();
+        let mut run = VariationalRun::new(&creature(LINEAR), &plan(), MEMORY_LIMIT_BYTES).unwrap();
         let xs: [f64; 4] = [-1.5, -0.5, 0.5, 1.5];
         let ys: [f64; 4] = [-2.9, -1.2, 0.8, 3.1];
         let tau2 = 0.5;
@@ -1006,7 +1002,7 @@ mod tests {
                 posterior_scale: scale,
                 ..plan()
             };
-            VariationalRun::new(&parent, &p)
+            VariationalRun::new(&parent, &p, MEMORY_LIMIT_BYTES)
                 .unwrap()
                 .predictive(
                     &parent,
@@ -1035,7 +1031,7 @@ mod tests {
             vec![-1.0, 0.5, 1.0],
             vec![0.5, -1.0, -1.0],
         ]);
-        let mut run = VariationalRun::new(&parent, &plan()).unwrap();
+        let mut run = VariationalRun::new(&parent, &plan(), MEMORY_LIMIT_BYTES).unwrap();
         let c = run.coverage().clone();
         assert_eq!(
             (c.total_weights, c.eligible_weights, c.trainable_weights),
@@ -1063,7 +1059,7 @@ mod tests {
             outputs_only: true,
             ..plan()
         };
-        let c = VariationalRun::new(&parent, &scoped)
+        let c = VariationalRun::new(&parent, &scoped, MEMORY_LIMIT_BYTES)
             .unwrap()
             .coverage()
             .clone();
@@ -1074,7 +1070,7 @@ mod tests {
             hidden_only: true,
             ..plan()
         };
-        let err = VariationalRun::new(&parent, &none).unwrap_err();
+        let err = VariationalRun::new(&parent, &none, MEMORY_LIMIT_BYTES).unwrap_err();
         assert!(err.contains("no eligible weights"), "{err}");
     }
 
@@ -1084,7 +1080,7 @@ mod tests {
             max_weights: 2,
             ..plan()
         };
-        let run = VariationalRun::new(&creature(MIXED), &capped).unwrap();
+        let run = VariationalRun::new(&creature(MIXED), &capped, MEMORY_LIMIT_BYTES).unwrap();
         let c = run.coverage();
         assert_eq!(c.trainable_weights, 2);
         assert!(c.limited_by_max_weights);
@@ -1105,7 +1101,7 @@ mod tests {
 
     fn started(mode: VariationalMode, records: u64) -> VariationalRun {
         let p = VariationalPlan { mode, ..plan() };
-        let mut run = VariationalRun::new(&creature(LINEAR), &p).unwrap();
+        let mut run = VariationalRun::new(&creature(LINEAR), &p, MEMORY_LIMIT_BYTES).unwrap();
         run.set_likelihood(1.0, records);
         run
     }
@@ -1194,7 +1190,7 @@ mod tests {
                 seed,
                 ..plan()
             };
-            let mut run = VariationalRun::new(&parent, &p).unwrap();
+            let mut run = VariationalRun::new(&parent, &p, MEMORY_LIMIT_BYTES).unwrap();
             run.set_likelihood(1.0, 16);
             let proposal = proposed(epoch(&mut run, &parent, &dir, None));
             (proposal, run)
@@ -1265,7 +1261,7 @@ mod tests {
                     posterior_scale: 1e-6,
                     ..plan()
                 };
-                let mut run = VariationalRun::new(&parent, &p).unwrap();
+                let mut run = VariationalRun::new(&parent, &p, MEMORY_LIMIT_BYTES).unwrap();
                 run.set_likelihood(1.0, 8);
                 let selection = RecordSelection::Prefix(None);
                 let outcome = run
@@ -1282,7 +1278,7 @@ mod tests {
             mode: VariationalMode::PointEstimate,
             ..plan()
         };
-        let mut run = VariationalRun::new(&parent, &p).unwrap();
+        let mut run = VariationalRun::new(&parent, &p, MEMORY_LIMIT_BYTES).unwrap();
         run.set_likelihood(1.0, 8);
         let selection = RecordSelection::Prefix(None);
         let outcome = run
@@ -1333,7 +1329,7 @@ mod tests {
             samples_drawn: true,
             ..plan()
         };
-        let run = VariationalRun::within(&parent, &drawn, 112 + 2 * 424).unwrap();
+        let run = VariationalRun::new(&parent, &drawn, 112 + 2 * 424).unwrap();
         assert_eq!(run.samples(), 2);
         assert_eq!(run.usage().estimated_peak_bytes, 960);
         assert_eq!(run.usage().memory_limit_bytes, 960);
@@ -1344,15 +1340,13 @@ mod tests {
             samples_drawn: false,
             ..drawn
         };
-        // One network of 400, two of them at 24 more each: 112 + 4 x 424.
+        // Four samples: 112 + 4 x 424.
         assert_eq!(
-            VariationalRun::within(&parent, &explicit, 960).err(),
+            VariationalRun::new(&parent, &explicit, 960).err(),
             Some(
                 "variational: estimated memory of 1808 bytes exceeds the limit of 960 bytes".into()
             )
         );
-        let run = VariationalRun::new(&parent, &explicit).unwrap();
-        assert_eq!(run.usage().memory_limit_bytes, 1 << 30);
     }
 
     #[test]
@@ -1372,7 +1366,7 @@ mod tests {
             mode: VariationalMode::PointEstimate,
             ..plan()
         };
-        let mut run = VariationalRun::new(&parent, &p).unwrap();
+        let mut run = VariationalRun::new(&parent, &p, MEMORY_LIMIT_BYTES).unwrap();
         run.set_likelihood(1.0, 8);
         let selection = RecordSelection::Prefix(None);
         let outcome = run

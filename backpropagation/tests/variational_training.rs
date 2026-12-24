@@ -1082,6 +1082,10 @@ fn usage_reports_the_memory_held_during_a_minibatch() {
         train(&fixture, Knobs::new(&out, explicit(mode))).unwrap();
         let record = read_json(&fixture.path(&out).join("variational-run.json"));
         assert_eq!(record["usage"]["minibatchBytes"], bytes, "{mode}");
+        assert_eq!(
+            record["usage"]["memoryLimitBytes"], 1_073_741_824_u64,
+            "{mode}"
+        );
     }
 }
 
