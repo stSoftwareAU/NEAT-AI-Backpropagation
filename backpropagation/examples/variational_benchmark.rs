@@ -20,12 +20,15 @@
 //! (`<creature-dir> <training-data-dir>`) it scores every creature over the
 //! whole corpus with `neat_core::score` and prints one JSON line.
 //!
-//! The verdict is a null result unless variational's total verified gain beats
-//! both `ordinary` and `jitter`. It then credits the weight distribution only
-//! if variational also beats `point-estimate` seed by seed, on both verified
-//! gain and held-out error (more wins than losses and a two-sided sign test
-//! p < 0.05, ties dropped); otherwise the gain is the optimiser's. Held-out
-//! error is compared because verified gain is scored on the training corpus.
+//! Every comparison is paired seed by seed: one arm beats another only with
+//! more wins than losses and a two-sided sign test p < 0.05, ties dropped.
+//! The verdict is a null result unless variational beats both `ordinary` and
+//! `jitter` on verified gain. It then credits the weight distribution only if
+//! variational also beats `point-estimate` on both verified gain and held-out
+//! error; failing that, it credits the optimiser only if `point-estimate`
+//! itself beats both `ordinary` and `jitter`, and otherwise credits neither.
+//! Held-out error is compared because verified gain is scored on the training
+//! corpus.
 //!
 //! ```text
 //! cargo build --release -p neat_ai_backpropagation && cargo run --release \
@@ -211,32 +214,38 @@ fn sign_test(wins: usize, losses: usize) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum Finding {
-    /// Variational is not ahead of ordinary and jitter.
+    /// Variational does not beat both ordinary and jitter.
     Null,
-    /// Ahead of those, but not of the same optimiser without noise.
+    /// It does, but so does the same optimiser without noise, which
+    /// variational does not beat.
     Optimiser,
-    /// Ahead of the point estimate too, on gain and held-out error.
+    /// It beats the point estimate too, on gain and held-out error.
     Distribution,
+    /// It beats ordinary and jitter, but neither cause can be credited.
+    Unresolved,
 }
 
-/// Total verified gain per arm, and variational's paired record against the
-/// point estimate (a held-out win is a lower error).
+/// Paired tallies from the first-named arm's side (a held-out win is a lower
+/// error).
 #[derive(Debug, Clone, Copy)]
 struct Evidence {
-    ordinary: f64,
-    jitter: f64,
-    variational: f64,
+    gain_vs_ordinary: Paired,
+    gain_vs_jitter: Paired,
     gain_vs_point: Paired,
     held_out_vs_point: Paired,
+    point_gain_vs_ordinary: Paired,
+    point_gain_vs_jitter: Paired,
 }
 
 fn finding(e: &Evidence) -> Finding {
-    if !(e.variational > e.ordinary && e.variational > e.jitter) {
+    if !(e.gain_vs_ordinary.majority() && e.gain_vs_jitter.majority()) {
         Finding::Null
     } else if e.gain_vs_point.majority() && e.held_out_vs_point.majority() {
         Finding::Distribution
-    } else {
+    } else if e.point_gain_vs_ordinary.majority() && e.point_gain_vs_jitter.majority() {
         Finding::Optimiser
+    } else {
+        Finding::Unresolved
     }
 }
 
@@ -254,6 +263,7 @@ struct HeldOutPaired {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct GainPaired {
+    subject: &'static str,
     control: &'static str,
     #[serde(flatten)]
     tally: Paired,
@@ -640,6 +650,7 @@ fn paired(subject: &ArmSummary, control: &ArmSummary) -> GainPaired {
         tally.add(s.verified_gain().total_cmp(&c.verified_gain()));
     }
     GainPaired {
+        subject: subject.arm,
         control: control.arm,
         tally,
         sign_test_p: tally.p_value(),
@@ -673,20 +684,26 @@ fn verdict(fixture: Fixture, arms: &[ArmSummary; 4], finding: Finding) -> String
     );
     let mut text = match finding {
         Finding::Null => format!(
-            "No arm comparison shows variational ahead of both ordinary and jitter on total \
-             verified gain ({gains}): null result."
+            "Variational does not reliably beat both ordinary and jitter seed by seed: null \
+             result. Total verified gain: {gains}."
         ),
         Finding::Optimiser => format!(
-            "Variational is above ordinary and jitter ({gains}), but does not beat \
-             point-estimate on a majority of pairs in both verified gain and held-out error. \
-             The improvement is attributable to the minibatch optimiser; there is no evidence \
-             that the weight distribution helped. Null result for the Bayesian question."
+            "Variational and point-estimate each beat ordinary and jitter on a majority of \
+             pairs ({gains}), but variational does not beat point-estimate on a majority of \
+             pairs in both verified gain and held-out error. The improvement is attributable \
+             to the minibatch optimiser; there is no evidence that the weight distribution \
+             helped. Null result for the Bayesian question."
         ),
         Finding::Distribution => format!(
-            "Variational is above ordinary and jitter ({gains}) and beats point-estimate on a \
+            "Variational beats ordinary and jitter ({gains}) and beats point-estimate on a \
              majority of {} pairs in both verified gain and held-out error: evidence for the \
              weight distribution on this fixture.",
             variational.runs
+        ),
+        Finding::Unresolved => format!(
+            "Variational is ahead of ordinary and jitter seed by seed ({gains}), but neither \
+             the optimiser nor the weight distribution can be credited: there is no evidence \
+             for the distribution."
         ),
     };
     if fixture == Fixture::NegativeControl {
@@ -743,9 +760,9 @@ fn print_fixture(summary: &FixtureSummary) {
     println!();
     for p in &summary.paired_verified_gain {
         println!(
-            "Paired, variational minus {} (per-seed verified gain): \
+            "Paired, {} minus {} (per-seed verified gain): \
              {} wins / {} ties / {} losses, sign test p = {:.3e}.",
-            p.control, p.tally.wins, p.tally.ties, p.tally.losses, p.sign_test_p
+            p.subject, p.control, p.tally.wins, p.tally.ties, p.tally.losses, p.sign_test_p
         );
     }
     let h = &summary.held_out_vs_point_estimate;
@@ -774,14 +791,17 @@ fn run_fixture(bench: &Bench, fixture: Fixture) -> Result<FixtureSummary, String
         paired(variational, ordinary),
         paired(variational, jitter),
         paired(variational, point),
+        paired(point, ordinary),
+        paired(point, jitter),
     ];
     let held_out = paired_held_out(variational, point);
     let finding = finding(&Evidence {
-        ordinary: ordinary.total_verified_gain,
-        jitter: jitter.total_verified_gain,
-        variational: variational.total_verified_gain,
+        gain_vs_ordinary: paired_verified_gain[0].tally,
+        gain_vs_jitter: paired_verified_gain[1].tally,
         gain_vs_point: paired_verified_gain[2].tally,
         held_out_vs_point: held_out.tally,
+        point_gain_vs_ordinary: paired_verified_gain[3].tally,
+        point_gain_vs_jitter: paired_verified_gain[4].tally,
     });
     Ok(FixtureSummary {
         fixture: fixture.name(),
@@ -877,24 +897,69 @@ mod tests {
         assert!(!tally(14, 0, 10).majority());
     }
 
+    /// Every comparison won.
+    const WON: Evidence = Evidence {
+        gain_vs_ordinary: tally(20, 0, 4),
+        gain_vs_jitter: tally(20, 0, 4),
+        gain_vs_point: tally(20, 0, 4),
+        held_out_vs_point: tally(20, 0, 4),
+        point_gain_vs_ordinary: tally(20, 0, 4),
+        point_gain_vs_jitter: tally(20, 0, 4),
+    };
+    /// Ahead, but not significantly.
+    const WEAK: Paired = tally(13, 4, 7);
+
+    #[test]
+    fn the_finding_is_null_unless_both_controls_are_beaten() {
+        let ordinary = Evidence {
+            gain_vs_ordinary: WEAK,
+            ..WON
+        };
+        let jitter = Evidence {
+            gain_vs_jitter: WEAK,
+            ..WON
+        };
+        assert_eq!(finding(&ordinary), Finding::Null);
+        assert_eq!(finding(&jitter), Finding::Null);
+    }
+
     #[test]
     fn the_finding_credits_the_distribution_only_on_both_measures() {
-        let strong = tally(20, 0, 4);
-        let weak = tally(13, 0, 11);
-        let case = |variational, gain_vs_point, held_out_vs_point| {
-            finding(&Evidence {
-                ordinary: 1.0,
-                jitter: 2.0,
-                variational,
-                gain_vs_point,
-                held_out_vs_point,
-            })
+        assert_eq!(finding(&WON), Finding::Distribution);
+        // The point estimate's record is not needed for this finding.
+        let point_weak = Evidence {
+            point_gain_vs_ordinary: WEAK,
+            point_gain_vs_jitter: WEAK,
+            ..WON
         };
-        assert_eq!(case(2.0, strong, strong), Finding::Null);
-        assert_eq!(case(0.5, strong, strong), Finding::Null);
-        assert_eq!(case(3.0, weak, strong), Finding::Optimiser);
-        assert_eq!(case(3.0, strong, weak), Finding::Optimiser);
-        assert_eq!(case(3.0, tally(4, 0, 20), strong), Finding::Optimiser);
-        assert_eq!(case(3.0, strong, strong), Finding::Distribution);
+        assert_eq!(finding(&point_weak), Finding::Distribution);
+        let gain = Evidence {
+            gain_vs_point: WEAK,
+            ..WON
+        };
+        let held_out = Evidence {
+            held_out_vs_point: WEAK,
+            ..WON
+        };
+        assert_eq!(finding(&gain), Finding::Optimiser);
+        assert_eq!(finding(&held_out), Finding::Optimiser);
+    }
+
+    #[test]
+    fn the_finding_is_unresolved_unless_the_point_estimate_beats_both_controls() {
+        let base = Evidence {
+            gain_vs_point: WEAK,
+            ..WON
+        };
+        let ordinary = Evidence {
+            point_gain_vs_ordinary: WEAK,
+            ..base
+        };
+        let jitter = Evidence {
+            point_gain_vs_jitter: WEAK,
+            ..base
+        };
+        assert_eq!(finding(&ordinary), Finding::Unresolved);
+        assert_eq!(finding(&jitter), Finding::Unresolved);
     }
 }

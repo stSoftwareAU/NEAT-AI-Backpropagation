@@ -567,15 +567,60 @@ cargo build --release -p neat_ai_backpropagation && cargo run --release \
 - `variational` is compared seed by seed with each of the others on verified
   gain, and with `point-estimate` on held-out error too, because verified gain
   is scored on the training corpus.
-- Verdict: a null result unless `variational`'s total verified gain beats
-  `ordinary` and `jitter`. The gain is put down to the minibatch optimiser, not
-  the weight distribution, unless `variational` also beats `point-estimate` on
-  a majority of pairs in both verified gain and held-out error (more wins than
-  losses, two-sided sign test p < 0.05, ties dropped).
+- Verdict: every comparison is paired seed by seed (more wins than losses,
+  two-sided sign test p < 0.05, ties dropped). It is a null result unless
+  `variational` beats both `ordinary` and `jitter` on verified gain. The weight
+  distribution is credited only if `variational` also beats `point-estimate`
+  in both verified gain and held-out error. Failing that, the minibatch
+  optimiser is credited if `point-estimate` itself beats both `ordinary` and
+  `jitter`; otherwise the result is unresolved, with no evidence for the
+  distribution.
 - Without `--scorer` the example scores with `neat-core`'s score formula over
   the whole corpus.
 
-<!-- BENCHMARK-RESULTS -->
+##### Results
+
+**Null result for the Bayesian question.** On `plateau`, `variational` reliably
+beats `ordinary` and `jitter` (24 wins / 0 ties / 0 losses against each), but
+`point-estimate` (same optimiser, no weight noise) does as well, so the gain
+comes from minibatch Adam on exact gradients, not from the weight distribution.
+On `negative-control`, `variational` does not reliably beat both `ordinary`
+(13/4/7, p = 2.632e-1) and `jitter` (10/7/7, p = 6.291e-1): null again. Held-out
+error rose for every non-`ordinary` arm there while training-corpus wins were
+still "verified": a verified win on that fixture is overfitting.
+
+`plateau`:
+
+| arm | attempts | verified wins | total verified gain | gain/hour | mean ms | peak RSS MB | held-out parent → clone | predictive MSE | predictive std |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ordinary | 208 | 5 | 2.951e-4 | 3.036e0 | 15 | 3.8 | 0.050798 → 0.050781 | n/a | n/a |
+| jitter | 192 | 24 | 1.676e-2 | 2.483e2 | 10 | 3.7 | 0.050798 → 0.050052 | n/a | n/a |
+| point-estimate | 192 | 24 | 2.405e-1 | 2.877e3 | 13 | 3.8 | 0.050798 → 0.040908 | n/a | n/a |
+| variational | 192 | 24 | 2.395e-1 | 1.878e3 | 19 | 3.8 | 0.050798 → 0.040937 | 0.040845 | 1.620e-2 |
+
+`negative-control`:
+
+| arm | attempts | verified wins | total verified gain | gain/hour | mean ms | peak RSS MB | held-out parent → clone | predictive MSE | predictive std |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ordinary | 192 | 16 | 1.427e-4 | 9.158e-1 | 23 | 3.8 | 0.092716 → 0.092705 | n/a | n/a |
+| jitter | 192 | 13 | 5.170e-4 | 4.748e0 | 16 | 3.8 | 0.092716 → 0.092858 | n/a | n/a |
+| point-estimate | 192 | 11 | 1.131e-3 | 8.608e0 | 20 | 3.8 | 0.092716 → 0.093160 | n/a | n/a |
+| variational | 192 | 13 | 1.155e-3 | 6.059e0 | 29 | 3.7 | 0.092716 → 0.093080 | 0.093076 | 1.513e-2 |
+
+`variational` minus `point-estimate`, seed by seed (wins/ties/losses; a
+held-out win is a lower error):
+
+| fixture | verified gain | held-out error |
+| --- | --- | --- |
+| `plateau` | 8/0/16, p = 1.516e-1 | 10/0/14, p = 5.413e-1 |
+| `negative-control` | 10/10/4, p = 1.796e-1 | 17/0/7, p = 6.391e-2 |
+
+Timings and hourly rates are indicative only (shared parallel host). On
+`plateau` the posterior predictive MSE (0.040845) is slightly below the
+mean-weight clone's (0.040937); on `negative-control` they barely differ
+(0.093076 and 0.093080). The real `rust_scorer` (NEAT-AI-scorer at commit
+81fd11d) gave the same wins and findings. Two small synthetic fixtures
+(2 inputs, 6 hidden) say nothing about production-size creatures.
 
 ### Train record sampling (issue #77)
 
