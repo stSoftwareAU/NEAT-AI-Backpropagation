@@ -7,6 +7,11 @@
 # working tree changes, the fix is committed and pushed back. Re-running on a
 # clean branch is a no-op.
 #
+# A crates.io version the re-resolve newly locks is held to one at least 24
+# hours old by `scripts/family-pins.sh --hold-fresh` (Issue #260). That script
+# is copied from NEAT-AI-core, so this job can only read the repository and is
+# given no secret; the `commit` job commits its patch (Issue #258).
+#
 # Deliberately does NOT move the `neat-core` pin: `scripts/family-pins.sh`,
 # run by family-sync.yml, is the one job that does (issue #153).
 name: Auto Format
@@ -22,8 +27,7 @@ on:
       - "docs/**"
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: auto-format-${{ github.ref }}
@@ -35,9 +39,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    outputs:
+      changed: ${{ steps.detect.outputs.changed }}
+      commit: ${{ steps.checkout.outputs.commit }}
+      commit_message: ${{ steps.detect.outputs.commit_message }}
 
     steps:
       - name: Checkout PR branch
+        id: checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
         with:
           ref: ${{ github.event.pull_request.head.ref }}
@@ -57,13 +66,16 @@ jobs:
       - name: Sync Cargo.lock to latest neat-core
         run: |
           set -euo pipefail
+          cp Cargo.lock "$RUNNER_TEMP/Cargo.lock.before"
           cargo update -p neat-core
+          ./scripts/family-pins.sh --hold-fresh "$RUNNER_TEMP/Cargo.lock.before"
 
       - name: Detect formatting / lockfile changes
         id: detect
         run: |
           set -euo pipefail
           if ./scripts/auto-format.sh --check-changes; then
+            git diff --binary >"$RUNNER_TEMP/change.patch"
             echo "changed=true" >>"$GITHUB_OUTPUT"
           else
             echo "changed=false" >>"$GITHUB_OUTPUT"
@@ -74,16 +86,47 @@ jobs:
             echo "AUTO_FORMAT_COMMIT_MESSAGE_EOF"
           } >>"$GITHUB_OUTPUT"
 
+      - name: Hand the change to the commit job
+        if: steps.detect.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: auto-format
+          path: ${{ runner.temp }}/change.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # their patch, limited to `paths`, and commits it (Issue #258).
+  commit:
+    name: Commit the formatting
+    needs: auto-format
+    if: needs.auto-format.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      # The commit the patch was made from; the push rebases it onto the branch.
+      - name: Checkout the patched commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
+        with:
+          ref: ${{ needs.auto-format.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
       # Mint, commit and push all live in the shared composite action, so the
       # push credential has one home across the three pushing workflows
-      # (Issue #164). No `paths:` input: every tracked change cargo fmt and
-      # cargo update made is committed.
+      # (Issue #164). Sources and the lockfile are all cargo fmt and cargo
+      # update touch.
       - name: Commit and push rustfmt / lock sync fixes
-        if: steps.detect.outputs.changed == 'true'
         uses: ./.github/actions/push-branch-changes
         with:
           branch: ${{ github.event.pull_request.head.ref }}
-          commit-message: ${{ steps.detect.outputs.commit_message }}
+          commit-message: ${{ needs.auto-format.outputs.commit_message }}
+          patch-artifact: auto-format
+          paths: "*.rs Cargo.lock"
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
           fallback-token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}

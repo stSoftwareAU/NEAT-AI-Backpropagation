@@ -139,8 +139,9 @@ External crate bumps arrive as Renovate PRs under a 24-hour quarantine — see
 
 On each PR the **Auto Format** workflow
 ([`.github/workflows/auto-format.yml`](./.github/workflows/auto-format.yml))
-runs `cargo fmt --all` and `cargo update -p neat-core`, then pushes any
-tracked-tree changes back to the PR branch.
+runs `cargo fmt --all` and `cargo update -p neat-core`, holds any crates.io
+version that newly locks until it is 24 hours old, then pushes the changed
+sources and lockfile back to the PR branch.
 
 The `neat-core` pin itself is moved by the **Family Sync** workflow
 ([`.github/workflows/family-sync.yml`](./.github/workflows/family-sync.yml)),

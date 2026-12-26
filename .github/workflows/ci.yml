@@ -190,6 +190,8 @@ jobs:
           ./scripts/test-push-branch-changes-action.sh
           ./scripts/test-check-push-branch-changes-action.sh
           ./scripts/check-push-branch-changes-action.sh
+          ./scripts/test-check-push-job-isolation.sh
+          ./scripts/check-push-job-isolation.sh
 
       - name: Validate the family-sync workflow keeps the copied helpers canonical
         run: |
@@ -323,7 +325,9 @@ jobs:
           persist-credentials: false
 
       - name: Install codespell
-        run: pip install --user codespell
+        # Hash-pinned (Issue #259): pip refuses any artefact whose SHA-256 does
+        # not match. Renovate moves the pin under its 24-hour wait.
+        run: pip install --user --require-hashes -r .github/requirements/codespell-requirements.txt
 
       - name: Run codespell preflight
         run: ./scripts/spell-check.sh

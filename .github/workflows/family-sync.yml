@@ -21,6 +21,11 @@
 # re-triggers `version-increment.yml`, which bumps the patch version. The pin
 # therefore never moves at an unchanged crate version.
 #
+# The fetched scripts are code nobody here has reviewed yet, so they run in a
+# job that can only read the repository and is given no secret. It hands its
+# change over as a patch, and the `commit` job commits that without running it
+# (Issue #258).
+#
 # The refreshed copies are committed and pushed by
 # `.github/actions/push-branch-changes`, the one copy of the push recipe this
 # repository's three pushing workflows share (App token -> ACTIONS_PUSH ->
@@ -50,7 +55,10 @@ jobs:
     # Forks get no push credential, so the sync would fail on every fork PR.
     if: (github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      commit: ${{ steps.checkout.outputs.commit }}
     env:
       CANONICAL_RUNLIB_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh
       CANONICAL_CLEANUP_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/cargo-build-cleanup.sh
@@ -58,6 +66,7 @@ jobs:
 
     steps:
       - name: Checkout PR branch
+        id: checkout
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           ref: ${{ github.event.pull_request.head.ref }}
@@ -116,11 +125,42 @@ jobs:
             Cargo.lock
           )
           if [[ -n "$(git status --porcelain -- "${CHANGED_PATHS[@]}")" ]]; then
+            git diff --binary -- "${CHANGED_PATHS[@]}" >"$RUNNER_TEMP/change.patch"
             echo "changed=true" >>"$GITHUB_OUTPUT"
           else
             echo "nothing to sync — helpers current and the pin is on the latest release"
             echo "changed=false" >>"$GITHUB_OUTPUT"
           fi
+
+      - name: Hand the change to the commit job
+        if: steps.sync.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: family-sync
+          path: ${{ runner.temp }}/change.patch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # their patch, limited to `paths`, and commits it (Issue #258).
+  commit:
+    name: Commit the refreshed copies and pin
+    needs: family-sync
+    if: needs.family-sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      # The commit the patch was made from; the push rebases it onto the branch.
+      - name: Checkout the patched commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
+        with:
+          ref: ${{ needs.family-sync.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
 
       # Mint, commit and push all live in the shared composite action, so the
       # push credential — and the rebase that keeps a branch which moved
@@ -128,11 +168,11 @@ jobs:
       # (Issue #164). A rebase conflict here means the branch edits the copied
       # helpers too: re-copy them from NEAT-AI-core Develop by hand.
       - name: Commit and push the refreshed copies and pin
-        if: steps.sync.outputs.changed == 'true'
         uses: ./.github/actions/push-branch-changes
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
+          patch-artifact: family-sync
           paths: scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}

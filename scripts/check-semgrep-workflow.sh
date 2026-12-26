@@ -118,6 +118,14 @@ if [[ -n "$CLI_SCAN_LINES" ]]; then
   fi
 fi
 
+# `semgrep ci` refuses `--config` when SEMGREP_APP_TOKEN is set, so having the
+# token in scope means configuring that secret stops the scan (Issue #251).
+if printf '%s\n' "$UNCOMMENTED" | grep -qF 'SEMGREP_APP_TOKEN'; then
+  fail "SEMGREP_APP_TOKEN is in scope — 'semgrep ci' refuses '--config' when it is set"
+else
+  ok "SEMGREP_APP_TOKEN is not in scope"
+fi
+
 # 6a. Third-party actions pinned to an immutable commit SHA.
 unpinned=0
 while IFS= read -r reference; do

@@ -84,6 +84,7 @@ run_push() {
       PR_HEAD_REF="feature" \
       COMMIT_MESSAGE="chore: automated fix" \
       STAGE_PATHS="" \
+      PATCH_FILE="" \
       GH_PAT="x-token" \
       "$@" bash "$PUSH_SCRIPT"
   ) >"$WORK_DIR/push-output.txt" 2>&1 || STATUS=$?
@@ -229,6 +230,48 @@ elif [[ -d "$root/work/.git/rebase-merge" || -d "$root/work/.git/rebase-apply" ]
   fail "fails loudly on a rebase conflict" "a rebase was left in progress"
 else
   pass "fails loudly on a rebase conflict"
+fi
+
+# 8. A patch from the job that ran the scripts: only the parts under `paths`
+#    land, so a change it was not asked for is left out.
+root="$(new_fixture apply-patch)"
+printf 'moved\n' >"$root/work/Cargo.lock"
+printf 'smuggled\n' >"$root/work/tracked.txt"
+mkdir -p "$root/work/src/deep"
+printf 'fn main() {}\n' >"$root/work/src/deep/main.rs"
+git -C "$root/work" add -N src/deep/main.rs
+git -C "$root/work" diff --binary >"$root/change.patch"
+git -C "$root/work" reset --quiet --hard
+run_push "$root" PATCH_FILE="$root/change.patch" STAGE_PATHS="*.rs Cargo.lock"
+if [[ "$STATUS" -ne 0 ]]; then
+  fail "commits only the listed paths of a patch" "$OUTPUT"
+elif [[ "$(git -C "$root/remote.git" show feature:Cargo.lock)" != "moved" ]]; then
+  fail "commits only the listed paths of a patch" "Cargo.lock was not pushed"
+elif [[ "$(git -C "$root/remote.git" show feature:tracked.txt)" != "base" ]]; then
+  fail "commits only the listed paths of a patch" "an unlisted path was committed"
+elif [[ "$(remote_files "$root")" != "Cargo.lock src/deep/main.rs tracked.txt " ]]; then
+  fail "commits only the listed paths of a patch" "unexpected tree: $(remote_files "$root")"
+else
+  pass "commits only the listed paths of a patch"
+fi
+
+# 9. A patch with no paths: nothing says what it may change, so refuse it.
+run_push "$root" PATCH_FILE="$root/change.patch"
+if [[ "$STATUS" -eq 0 || "$OUTPUT" != *"a patch needs 'paths'"* ]]; then
+  fail "refuses a patch with no paths" "$OUTPUT"
+else
+  pass "refuses a patch with no paths"
+fi
+
+# 10. The base64 credential is masked before anything can print it.
+encoded="$(printf 'x-access-token:%s' x-token | base64 -w0)"
+root="$(new_fixture masked)"
+printf 'changed\n' >"$root/work/tracked.txt"
+run_push "$root"
+if [[ "$OUTPUT" == *"::add-mask::$encoded"* ]]; then
+  pass "masks the base64 credential"
+else
+  fail "masks the base64 credential" "$OUTPUT"
 fi
 
 echo "push-branch-changes action tests: $PASSED passed, $FAILED failed"

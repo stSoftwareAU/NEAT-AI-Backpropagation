@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Bot jobs no longer run scripts beside a push credential (issue #258).** The
+  family-sync, version-increment and auto-format jobs run scripts, some fetched
+  from NEAT-AI-core moments earlier, so they can now only read the repository. A
+  separate `commit` job in each workflow holds the credential and commits the
+  patch, limited to the files that workflow may change;
+  `scripts/check-push-job-isolation.sh` holds the split. The base64 form of the
+  push credential is masked in logs (issue #252), Semgrep no longer receives a
+  token that would stop the scan (issue #251), codespell is installed from a
+  hash-pinned file (issue #259), and a dependency bump holds a crates.io version
+  at the newest one at least 24 hours old (issue #260). The family's own
+  releases are never held.
+
 ### Added
 
 - Experimental Bayes by Backprop weights (issue #248). **This changes the
@@ -459,10 +473,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Semgrep image, a second opinion alongside CodeQL that also reads the shell and
   workflow YAML the Rust analysis never sees. `--no-suppress-errors` overrides
   the `semgrep ci` default that exits 0 when Semgrep itself errors, so a crashed
-  scan fails the job instead of reading as a clean one. The scan is
-  unauthenticated when `SEMGREP_APP_TOKEN` is unset, so bot pull requests are
-  covered identically. One rule is excluded and justified in the workflow —
-  `renovate-missing-minimum-release-age` demands a ≥ 7-day embargo, which
+  scan fails the job instead of reading as a clean one. One rule is excluded and
+  justified in the workflow — `renovate-missing-minimum-release-age` demands a ≥ 7-day embargo, which
   contradicts the 24-hour quarantine committed in `renovate.json`.
   `scripts/check-semgrep-workflow.sh` gates the policy in `quality.sh` and CI
   (issue #43).
