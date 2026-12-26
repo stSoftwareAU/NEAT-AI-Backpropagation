@@ -67,7 +67,9 @@ runs:
         fi
         git fetch origin "$PR_HEAD_REF"
         git rebase FETCH_HEAD
-        AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)"
+        AUTH_B64="$(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)"
+        echo "::add-mask::${AUTH_B64}"
+        AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
         git -c core.hooksPath=/dev/null -c http.https://github.com/.extraheader="$AUTH_HEADER" push origin "HEAD:$PR_HEAD_REF"
 YAML
   printf '%s' "$path"
@@ -141,6 +143,10 @@ expect_exit "accepts an action satisfying every rule" 0 \
 expect_exit "rejects an action that is not composite" 1 \
   "$(break_rule not-composite 's/using: composite/using: node20/')" \
   "$VALID_WORKFLOWS" "composite"
+
+expect_exit "rejects an unmasked base64 credential" 1 \
+  "$(break_rule unmasked '/::add-mask::/d')" \
+  "$VALID_WORKFLOWS" "not masked"
 
 expect_exit "rejects a token mint pinned to a tag" 1 \
   "$(break_rule tag-pinned 's|create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3|create-github-app-token@v3|')" \

@@ -28,6 +28,13 @@ inputs:
       supported.
     required: false
     default: ""
+  patch-artifact:
+    description: >-
+      Name of an artifact holding one `change.patch`, made by the job that ran
+      the scripts (Issue #258). Only the parts of it under `paths` are applied
+      and committed, and none of it is run. Empty commits the working tree.
+    required: false
+    default: ""
   app-client-id:
     description: >-
       Client id of the push GitHub App. Empty skips the mint and falls back to
@@ -47,6 +54,13 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Fetch the patch to commit
+      if: inputs.patch-artifact != ''
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+      with:
+        name: ${{ inputs.patch-artifact }}
+        path: ${{ runner.temp }}/${{ inputs.patch-artifact }}
+
     - name: Mint repo-scoped push token
       id: push-token
       if: inputs.app-client-id != '' && inputs.app-private-key != ''
@@ -63,6 +77,7 @@ runs:
         PR_HEAD_REF: ${{ inputs.branch }}
         COMMIT_MESSAGE: ${{ inputs.commit-message }}
         STAGE_PATHS: ${{ inputs.paths }}
+        PATCH_FILE: ${{ inputs.patch-artifact != '' && format('{0}/{1}/change.patch', runner.temp, inputs.patch-artifact) || '' }}
         GH_PAT: ${{ steps.push-token.outputs.token || inputs.fallback-token }}
       run: |
         set -euo pipefail
@@ -90,7 +105,14 @@ runs:
             STAGE+=("$stage_path")
           fi
         done < <(printf '%s\n' "$STAGE_PATHS" | tr -s ' \t' '\n')
-        if [[ "${#STAGE[@]}" -gt 0 ]]; then
+        if [[ -n "$PATCH_FILE" ]]; then
+          if [[ "${#STAGE[@]}" -eq 0 ]]; then
+            echo "::error::a patch needs 'paths' naming what it may change"
+            exit 1
+          fi
+          git_c apply --index "${STAGE[@]/#/--include=}" "$PATCH_FILE"
+          git_c commit -m "$COMMIT_MESSAGE"
+        elif [[ "${#STAGE[@]}" -gt 0 ]]; then
           git_c add -- "${STAGE[@]}"
           git_c commit -m "$COMMIT_MESSAGE"
         else
@@ -114,5 +136,8 @@ runs:
           exit 1
         fi
 
-        AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_PAT" | "$BASE64" -w0)"
+        # GitHub masks the token itself, not its base64 form (Issue #252).
+        AUTH_B64="$(printf 'x-access-token:%s' "$GH_PAT" | "$BASE64" -w0)"
+        echo "::add-mask::${AUTH_B64}"
+        AUTH_HEADER="AUTHORIZATION: basic ${AUTH_B64}"
         git_c -c http.https://github.com/.extraheader="$AUTH_HEADER" push origin "HEAD:$PR_HEAD_REF"

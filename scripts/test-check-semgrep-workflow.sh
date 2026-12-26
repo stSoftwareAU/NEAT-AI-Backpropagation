@@ -66,8 +66,6 @@ jobs:
         with:
           fetch-depth: 0
       - name: Semgrep scan
-        env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
         run: |
           set -euo pipefail
           semgrep ci --config p/default --no-suppress-errors
@@ -370,6 +368,18 @@ YAML
 )
 expect_exit "rejects an unpinned 'pip install semgrep'" 1 "$unpinned_pip" \
   "pip install"
+
+# The committed workflow with the token put back.
+with_token="$WORK_DIR/with-token.yml"
+awk '
+  { print }
+  /- name: Semgrep scan/ {
+    print "        env:"
+    print "          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}"
+  }
+' "$SCRIPT_DIR/../.github/workflows/semgrep.yml" >"$with_token"
+expect_exit "rejects a scan given SEMGREP_APP_TOKEN" 1 "$with_token" \
+  "SEMGREP_APP_TOKEN is in scope"
 
 echo "check-semgrep-workflow tests: $PASSED passed, $FAILED failed"
 if [[ "$FAILED" -ne 0 ]]; then

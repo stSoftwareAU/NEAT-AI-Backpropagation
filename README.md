@@ -96,8 +96,11 @@ NEAT-AI-core and re-copied outward.
 [`.github/workflows/family-sync.yml`](./.github/workflows/family-sync.yml)
 is the copy — on every PR it fetches core's `Develop` copies, refreshes either
 that differs, then runs `scripts/family-pins.sh` and commits the refreshed
-helpers together with any moved pin. A fetch error fails the job rather than
-passing a stale copy off as synced.
+helpers together with any moved pin. The fetched scripts run in a job that can
+only read the repository and holds no secret; a second job commits the patch it
+hands over, limited to the paths the sync owns. `version-increment.yml` and
+`auto-format.yml` are split the same way. A fetch error fails the job rather
+than passing a stale copy off as synced.
 [`scripts/check-family-sync-workflow.sh`](./scripts/check-family-sync-workflow.sh)
 fails CI when that job is misdeclared, and
 [`scripts/check-canonical-copies.sh`](./scripts/check-canonical-copies.sh)
@@ -1341,10 +1344,8 @@ repository's shell scripts and workflow YAML.
 `semgrep ci` suppresses its own errors by default: when Semgrep itself fails it
 exits 0, and a crashed scan reads as a clean one. The job passes
 `--no-suppress-errors` so that failure blocks the merge like any finding.
-`SEMGREP_APP_TOKEN` is optional — with no Semgrep Cloud account the secret is
-empty and the scan runs unauthenticated against the explicit rule set, so
-bot-authored pull requests (Renovate, Dependabot), which receive no Actions
-secrets, are scanned exactly the same.
+The job is given no `SEMGREP_APP_TOKEN`: `semgrep ci` refuses `--config` when
+that token is set, so configuring the secret would stop the scan.
 
 One `p/default` rule is excluded, named and justified in the workflow:
 `renovate-missing-minimum-release-age` demands a ≥ 7-day embargo on every

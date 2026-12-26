@@ -10,10 +10,9 @@
 # own errors by default (exit 0 when Semgrep itself fails), which would report a
 # crashed scan as a clean one — `--no-suppress-errors` makes that failure loud.
 #
-# SEMGREP_APP_TOKEN is optional: when the organisation has no Semgrep Cloud
-# account the secret is empty and the scan runs unauthenticated against the
-# explicit `--config` rule set, so bot-authored pull requests (Renovate,
-# Dependabot), which receive no Actions secrets, are scanned exactly the same.
+# No SEMGREP_APP_TOKEN: `semgrep ci` refuses `--config` when that token is set,
+# so configuring the secret would stop the scan (Issue #251). Every pull request,
+# bot-authored ones included, is scanned against the explicit rule set.
 #
 # scripts/check-semgrep-workflow.sh enforces the rules above.
 name: Semgrep
@@ -54,8 +53,6 @@ jobs:
           persist-credentials: false
 
       - name: Semgrep scan
-        env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
         run: |
           set -euo pipefail
           semgrep --version

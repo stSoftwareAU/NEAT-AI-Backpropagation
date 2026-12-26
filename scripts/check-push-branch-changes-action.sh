@@ -19,6 +19,7 @@
 #   6. Skip the push when the head branch has been deleted.
 #   7. Rebase onto the head branch before pushing when asked to.
 #   8. Push with the base64 basic-auth AUTHORIZATION header to HEAD:$PR_HEAD_REF.
+#      The base64 value is masked first: GitHub masks only the token itself.
 #   9. Use strict bash (`set -euo pipefail`).
 #  10. Pass caller values through `env:` — never interpolate `${{ }}` into a
 #      `run:` block, which would splice an input into the shell.
@@ -128,6 +129,13 @@ if body | grep -qF 'AUTHORIZATION: basic'; then
   ok "pushes with the basic-auth AUTHORIZATION header"
 else
   fail "no 'AUTHORIZATION: basic' push header — the credential never reaches git"
+fi
+
+# shellcheck disable=SC2016  # the pattern is literal: the variable must not expand
+if body | grep -qF 'echo "::add-mask::${AUTH_B64}"' && body | grep -qF 'basic ${AUTH_B64}"'; then
+  ok "masks the base64 credential"
+else
+  fail "the base64 credential is not masked — GitHub masks the token itself, not this form (issue #252)"
 fi
 
 # shellcheck disable=SC2016  # the pattern is literal: $PR_HEAD_REF must not expand
