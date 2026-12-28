@@ -760,6 +760,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The `backpropagation` tag — used verbatim as the GRQ check-in commit subject
   — is now marked `🌀` and drops the word "Backprop":
   `🌀 · 2 accepts / 4 epochs · score: … improved by …` (issue #31).
+- **Training results change for creatures with `Mish` neurons, and for some with
+  `LogSigmoid` neurons.** `neat-core` moves from v0.49.3 to v0.50.5, which
+  corrects two slopes. `Mish` now has its true slope (NEAT-AI-core#1103), and
+  `LogSigmoid` has a slope of 1 instead of NaN for inputs below about -88.73
+  (NEAT-AI-core#1122).
 
 ### Fixed
 
