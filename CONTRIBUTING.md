@@ -182,6 +182,7 @@ is shared by the bump script and the workflow validator:
 | Path | Why it changes the artefact |
 | --- | --- |
 | `backpropagation/src/**` | Crate sources. |
+| `backpropagation/build.rs` | How the library is linked. |
 | `backpropagation/Cargo.toml` | Dependencies, features, crate types. |
 | `Cargo.toml` | Workspace profiles (`opt-level`, LTO) and lints. |
 | `Cargo.lock` | Resolved dependency versions. |

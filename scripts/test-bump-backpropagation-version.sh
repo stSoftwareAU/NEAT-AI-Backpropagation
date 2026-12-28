@@ -121,6 +121,7 @@ branch_with() {
 CHECK_CASES=$(
   cat <<'EOF'
 lib-src|backpropagation/src/lib.rs|// changed|0|src change bumps
+build-script|backpropagation/build.rs|fn main() {}|0|build script change bumps
 crate-manifest|backpropagation/Cargo.toml|rand = "0.9"|0|crate Cargo.toml dependency change bumps
 workspace-manifest|Cargo.toml|lto = "fat"|0|workspace Cargo.toml profile change bumps
 lockfile|Cargo.lock|# dependency graph moved|0|Cargo.lock dependency change bumps
