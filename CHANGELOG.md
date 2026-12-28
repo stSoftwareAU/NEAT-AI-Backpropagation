@@ -6,13 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Changed
-
-- **The variational run record names its corpus by `NEAT-AI-core`'s identity**
-  (stSoftwareAU/NEAT-AI-core#1107) instead of a hash of file names and sizes, so
-  most changes that keep a file's size are now noticed. `corpus.fingerprint` and
-  `runId` differ from those of earlier versions.
-
 ### Security
 
 - **Bot jobs no longer run scripts beside a push credential (issue #258).** The
@@ -566,6 +559,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `quality.sh` runs it on every PR.
 
 ### Changed
+
+- **The variational run record names its corpus by `NEAT-AI-core`'s identity**
+  (stSoftwareAU/NEAT-AI-core#1107) instead of a hash of file names and sizes, so
+  most changes that keep a file's size are now noticed. `corpus.fingerprint` and
+  `runId` differ from those of earlier versions.
 
 - **Dependabot moves the Markdown lint pin to each core release
   (NEAT-AI-core#1081).** The new `.github/dependabot.yml` runs the
