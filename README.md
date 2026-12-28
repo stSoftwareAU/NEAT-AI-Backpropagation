@@ -583,8 +583,10 @@ run's file in place.
 error in them fails the run, leaving both on disk and the record `incomplete`,
 with the run's totals and outcome.
 
-`sampledLoss` is never evidence of improvement. The corpus fingerprint covers
-file names and sizes only, not contents.
+`sampledLoss` is never evidence of improvement. The corpus fingerprint is
+`NEAT-AI-core`'s corpus identity. It covers the widths and each file's name,
+size and first and last 64 bytes, so a change in the middle of a file that keeps
+its size is missed.
 
 When `contributed` is true (an accepted non-ordinary epoch moved a weight), the
 creature gains a `variationalBackpropagation` tag: newest entry first. The newest 16 are

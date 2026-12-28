@@ -4,7 +4,8 @@ use crate::acceptance::DEFAULT_MIN_SCORE_IMPROVEMENT;
 use crate::deadline::TimeoutPhase;
 use crate::variational::run::{Coverage, PredictiveReport, RunUsage};
 use crate::variational::settings::{ResolvedSettings, VariationalMode};
-use neat_core::find_bin_files;
+use neat_core::corpus::corpus_info;
+use neat_core::{TrainingDataConfig, find_bin_files};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -96,7 +97,7 @@ pub struct HeldOutReport {
     pub predictive: Option<PredictiveReport>,
 }
 
-/// Names and sizes of the corpus files (not their contents).
+/// Which corpus a run read.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CorpusIdentity {
@@ -104,7 +105,9 @@ pub struct CorpusIdentity {
     pub files: u64,
     /// Their total size.
     pub bytes: u64,
-    /// Hash over the sorted names and sizes; contents are not read.
+    /// neat-core's corpus identity, shared by the family's tools. It covers the
+    /// widths and each file's name, size and first and last 64 bytes, so a
+    /// change in the middle of a file that keeps its size is missed.
     pub fingerprint: String,
 }
 
@@ -244,31 +247,27 @@ pub fn fingerprint(bytes: &[u8]) -> String {
     format!("{:016x}", fnv1a(bytes))
 }
 
-/// Identify a corpus by its `.bin` file names and sizes, not their contents.
-/// `None` when the directory holds no `.bin` file.
+/// Identify a corpus with neat-core's [`corpus_info`]. `None` when the
+/// directory holds no `.bin` file.
 ///
 /// # Errors
-/// A directory or file that cannot be read, named with the cause.
-pub fn corpus_identity(dir: &Path) -> Result<Option<CorpusIdentity>, String> {
-    let at = |path: &Path, e: &dyn std::fmt::Display| format!("'{}': {e}", path.display());
+/// A directory or file that cannot be read, or a file that ends mid-record,
+/// named with the cause.
+pub fn corpus_identity(
+    dir: &Path,
+    config: &TrainingDataConfig,
+) -> Result<Option<CorpusIdentity>, String> {
+    let at = |e: &dyn std::fmt::Display| format!("'{}': {e}", dir.display());
     // Core lists a missing directory as empty, so open it first.
-    fs::read_dir(dir).map_err(|e| at(dir, &e))?;
-    let paths = find_bin_files(dir).map_err(|e| at(dir, &e))?;
-    if paths.is_empty() {
+    fs::read_dir(dir).map_err(|e| at(&e))?;
+    if find_bin_files(dir).map_err(|e| at(&e))?.is_empty() {
         return Ok(None);
     }
-    let mut listing = String::new();
-    let mut bytes = 0;
-    for path in &paths {
-        let size = fs::metadata(path).map_err(|e| at(path, &e))?.len();
-        bytes += size;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        listing.push_str(&format!("{name}\0{size}\0"));
-    }
+    let info = corpus_info(dir, config)?;
     Ok(Some(CorpusIdentity {
-        files: paths.len() as u64,
-        bytes,
-        fingerprint: fingerprint(listing.as_bytes()),
+        files: info.file_count as u64,
+        bytes: info.record_count * config.bytes_per_record() as u64,
+        fingerprint: info.identity,
     }))
 }
 
@@ -574,19 +573,33 @@ mod tests {
     }
 
     #[test]
-    fn corpus_identity_follows_names_and_sizes() {
+    fn corpus_identity_is_cores_and_follows_the_first_bytes() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(corpus_identity(dir.path()), Ok(None));
-        let err = corpus_identity(&dir.path().join("nowhere")).unwrap_err();
+        // One input and one output: eight bytes a record.
+        let config = TrainingDataConfig::new(1, 1);
+        assert_eq!(corpus_identity(dir.path(), &config), Ok(None));
+        let err = corpus_identity(&dir.path().join("nowhere"), &config).unwrap_err();
         assert!(
             err.contains("nowhere") && err.contains("No such file or directory"),
             "{err}"
         );
-        fs::write(dir.path().join("0.bin"), [0u8; 8]).unwrap();
-        let identity = || corpus_identity(dir.path()).unwrap().unwrap();
+        let write = |bytes: &[u8]| fs::write(dir.path().join("0.bin"), bytes).unwrap();
+        let identity = || corpus_identity(dir.path(), &config).unwrap().unwrap();
+        write(&[0; 16]);
         let first = identity();
-        assert_eq!((first.files, first.bytes), (1, 8));
-        fs::write(dir.path().join("0.bin"), [0u8; 12]).unwrap();
+        assert_eq!((first.files, first.bytes), (1, 16));
+        let core = corpus_info(dir.path(), &config).unwrap();
+        assert_eq!(first.fingerprint, core.identity);
+        write(&[0; 24]);
         assert_ne!(identity().fingerprint, first.fingerprint);
+        // The first bytes change and the size does not.
+        let mut changed = [0; 16];
+        changed[0] = 1;
+        write(&changed);
+        assert_ne!(identity().fingerprint, first.fingerprint);
+        // A file that ends mid-record.
+        write(&[0; 12]);
+        let err = corpus_identity(dir.path(), &config).unwrap_err();
+        assert!(err.contains("0.bin"), "{err}");
     }
 }
