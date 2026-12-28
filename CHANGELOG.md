@@ -563,6 +563,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `neat-core` v0.50.0 corrects the `Mish` slope, so **training results change
+  for creatures with `Mish` neurons**: the old slope was about five times too
+  small at an input of 5 and held at 0 where the curve falls. Bayes by Backprop
+  had its own correct copy, which is gone now that core's is right
+  (NEAT-AI-core#1103).
 - **Bot commits go through NEAT-AI-core's shared `bot-push` action
   (NEAT-AI-core#1105).** The auto-format, family-sync and version-increment
   workflows no longer use this repository's own copy of the push recipe, which
