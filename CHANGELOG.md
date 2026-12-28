@@ -568,6 +568,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   small at an input of 5 and held at 0 where the curve falls. Bayes by Backprop
   had its own correct copy, which is gone now that core's is right
   (NEAT-AI-core#1103).
+- **Bot commits go through NEAT-AI-core's shared `bot-push` action
+  (NEAT-AI-core#1105).** The auto-format, family-sync and version-increment
+  workflows no longer use this repository's own copy of the push recipe, which
+  is removed with its three check scripts. `scripts/check-push-job-isolation.sh`
+  now also fails a workflow that pushes, or mints a push token, by itself.
 - **The learning layout, back propagation settings, learning signals and `%g`
   formatting now come from NEAT-AI-core (NEAT-AI-core#1104).** This repository's
   copies are deleted, so a fix in core reaches it. `PropagateLayout` is no

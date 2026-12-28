@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fail when a workflow job both runs a script and holds a push credential
-# (issue #258).
+# (issue #258), or pushes without NEAT-AI-core's shared action.
 #
 # Family Sync refreshes scripts from NEAT-AI-core `Develop` before anyone in
 # this repository has reviewed them, and the version bump and auto-format jobs
@@ -11,6 +11,10 @@
 # A job "runs a script" when a line of it starts `./scripts/` or `cargo`, and
 # "holds a push credential" when it, or the workflow's default permissions,
 # grants `contents: write`, or when it names one of the push secrets.
+#
+# Also fail when a workflow pushes, or mints a push token, itself. The one push
+# recipe is NEAT-AI-core's `bot-push` action (NEAT-AI-core#1105); a second copy
+# would miss its fixes.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -63,6 +67,11 @@ for workflow in "$WORKFLOWS_DIR"/*.yml "$WORKFLOWS_DIR"/*.yaml; do
     echo "FAIL $workflow: job(s) run a script while holding a push credential: ${exposed//$'\n'/, } — run it with contents: read and hand the push job a patch (issue #258)" >&2
     EXIT_CODE=1
   fi
+  if grep -vE '^[[:space:]]*#' "$workflow" |
+    grep -E 'actions/create-github-app-token@|(^|[[:space:]])git([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)' >/dev/null; then
+    echo "FAIL $workflow: pushes, or mints a push token, itself — use stSoftwareAU/NEAT-AI-core/.github/actions/bot-push (NEAT-AI-core#1105)" >&2
+    EXIT_CODE=1
+  fi
 done
 shopt -u nullglob
 
@@ -71,6 +80,6 @@ if [[ "$CHECKED" -eq 0 ]]; then
   exit 2
 fi
 if [[ "$EXIT_CODE" -eq 0 ]]; then
-  echo "OK   no job in $CHECKED workflow(s) both runs a script and holds a push credential"
+  echo "OK   no job in $CHECKED workflow(s) both runs a script and holds a push credential, or pushes by itself"
 fi
 exit "$EXIT_CODE"
