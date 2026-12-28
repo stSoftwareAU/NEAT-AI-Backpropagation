@@ -70,7 +70,7 @@ echo "Gating on drift from the canonical NEAT-AI-core copies..."
 ./scripts/check-canonical-copies.sh
 
 echo "Validating every build-affecting change bumps the crate version (issue #95)..."
-./scripts/test-bump-backpropagation-version.sh
+./scripts/test-build-affecting-paths.sh
 
 echo "Validating crate version never downgrades vs Develop (issue #87)..."
 ./scripts/test-check-crate-version-no-downgrade.sh

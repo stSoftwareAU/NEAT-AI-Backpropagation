@@ -560,6 +560,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **The learning layout, back propagation settings, learning signals and `%g`
+  formatting now come from NEAT-AI-core (NEAT-AI-core#1104).** This repository's
+  copies are deleted, so a fix in core reaches it. `PropagateLayout` is no
+  longer re-exported from this crate: use `neat_core::propagate_layout`.
+  `scripts/spell-check.sh` and `scripts/auto-version.sh` are now core's files
+  byte for byte, and `auto-version.sh` replaces
+  `scripts/bump-backpropagation-version.sh`. A creature whose declared input
+  width is impossible is now refused before the learning pass sizes anything
+  from it.
 - **The variational run record names its corpus by `NEAT-AI-core`'s identity**
   (stSoftwareAU/NEAT-AI-core#1107) instead of a hash of file names and sizes, so
   most changes that keep a file's size are now noticed. `corpus.fingerprint` and

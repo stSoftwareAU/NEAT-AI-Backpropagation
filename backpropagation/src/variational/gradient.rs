@@ -10,7 +10,7 @@
 //! the boundary term, so it is an approximation there. Condition links and
 //! links into `Step`/`Bipolar` targets are excluded from training.
 
-use crate::propagate_layout::PropagateLayout;
+use neat_core::propagate_layout::PropagateLayout;
 use neat_core::{
     CompiledNetwork, CreatureExport, NEURON_TYPE_CONSTANT, SquashType, SynapseType,
     apply_derivative, apply_squash,

@@ -94,10 +94,10 @@ tree="$(write_tree second_repo_shorthand CHANGELOG.md \
 expect_exit "the second private repo's Repo#1234 shorthand is rejected" 1 \
   "$tree" "CHANGELOG.md:1"
 
-tree="$(write_tree second_repo_owner scripts/bump-backpropagation-version.sh \
+tree="$(write_tree second_repo_owner scripts/auto-version.sh \
   '# Mirrors stSoftwareAU/GRQ-taxation version-increment job.')"
 expect_exit "the second private repo's owner/repo shorthand is rejected" 1 \
-  "$tree" "scripts/bump-backpropagation-version.sh:1"
+  "$tree" "scripts/auto-version.sh:1"
 
 tree="$(write_tree second_repo_concept .github/workflows/version-increment.yml \
   '# Auto-increment the patch (shared runlib.sh version-marker contract).')"

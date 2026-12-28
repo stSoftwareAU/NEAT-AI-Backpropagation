@@ -37,10 +37,7 @@ on:
       - "include/**"
       # The bump machinery itself.
       - "scripts/build-affecting-paths.sh"
-      - "scripts/bump-backpropagation-version.sh"
-      - "scripts/check-crate-version-no-downgrade.sh"
-      - "scripts/crate-version.sh"
-      - "scripts/runlib.sh"
+      - "scripts/auto-version.sh"
       - ".github/workflows/version-increment.yml"
 
 permissions:
@@ -78,7 +75,10 @@ jobs:
         id: bump
         run: |
           set -euo pipefail
-          if ./scripts/bump-backpropagation-version.sh --base-ref origin/Develop; then
+          source ./scripts/build-affecting-paths.sh
+          mapfile -t paths < <(build_affecting_pathspecs)
+          if ./scripts/auto-version.sh --base-ref origin/Develop --lockfile Cargo.lock \
+            backpropagation/Cargo.toml "${paths[@]}"; then
             git diff --binary -- backpropagation/Cargo.toml Cargo.lock >"$RUNNER_TEMP/change.patch"
             echo "changed=true" >>"$GITHUB_OUTPUT"
           else

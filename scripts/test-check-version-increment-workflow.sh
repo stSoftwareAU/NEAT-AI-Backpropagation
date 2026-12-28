@@ -74,7 +74,10 @@ jobs:
         id: bump
         run: |
           set -euo pipefail
-          ./scripts/bump-backpropagation-version.sh --base-ref origin/Develop
+          source ./scripts/build-affecting-paths.sh
+          mapfile -t paths < <(build_affecting_pathspecs)
+          ./scripts/auto-version.sh --base-ref origin/Develop --lockfile Cargo.lock \\
+            backpropagation/Cargo.toml "\${paths[@]}"
       - name: Commit
         if: steps.bump.outputs.changed == 'true'
         run: |
@@ -106,8 +109,17 @@ sed -i.bak 's/^  contents: write$/  contents: read/' "$FIXTURE" && rm -f "$FIXTU
 expect_exit "no contents: write permission fails" 1 "$CHECKER" "$FIXTURE"
 
 write_workflow "$FIXTURE"
-grep -v 'bump-backpropagation-version.sh' "$FIXTURE" >"$FIXTURE.tmp" && mv "$FIXTURE.tmp" "$FIXTURE"
+grep -v 'auto-version.sh' "$FIXTURE" >"$FIXTURE.tmp" && mv "$FIXTURE.tmp" "$FIXTURE"
 expect_exit "no bump script invocation fails" 1 "$CHECKER" "$FIXTURE"
+
+# A bump handed no path list would miss changes the filter lets through.
+write_workflow "$FIXTURE"
+grep -v 'build_affecting_pathspecs' "$FIXTURE" >"$FIXTURE.tmp" && mv "$FIXTURE.tmp" "$FIXTURE"
+expect_exit "bump without the build-affecting paths fails" 1 "$CHECKER" "$FIXTURE"
+
+write_workflow "$FIXTURE"
+sed -i.bak 's/ --lockfile Cargo.lock//' "$FIXTURE" && rm -f "$FIXTURE.bak"
+expect_exit "bump that leaves Cargo.lock behind fails" 1 "$CHECKER" "$FIXTURE"
 
 write_workflow "$FIXTURE"
 grep -v "steps.bump.outputs.changed" "$FIXTURE" >"$FIXTURE.tmp" && mv "$FIXTURE.tmp" "$FIXTURE"

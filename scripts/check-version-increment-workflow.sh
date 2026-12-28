@@ -4,7 +4,8 @@
 # The workflow must:
 #   1. Run on `pull_request` events only.
 #   2. Declare minimal permissions (`contents: write`).
-#   3. Invoke `scripts/bump-backpropagation-version.sh`.
+#   3. Bump with `scripts/auto-version.sh`, handing it the build-affecting
+#      paths and the lockfile.
 #   4. Gate commit/push behind a change-detection output (idempotent).
 #   5. Refuse to push onto a fork's PR branch.
 #   6. Use strict bash (`set -euo pipefail`).
@@ -57,10 +58,12 @@ else
   fail "no 'contents: write' permission — the job cannot push bumps"
 fi
 
-if grep -qE 'bump-backpropagation-version\.sh' "$WORKFLOW"; then
-  ok "bump-backpropagation-version.sh invocation present"
+if grep -qE '^[[:space:]]*(if[[:space:]]+)?\./scripts/auto-version\.sh[[:space:]].*--base-ref' "$WORKFLOW" \
+  && grep -qE 'build_affecting_pathspecs' "$WORKFLOW" \
+  && grep -qE -- '--lockfile[[:space:]]+Cargo\.lock' "$WORKFLOW"; then
+  ok "auto-version.sh bumps on the build-affecting paths and re-locks"
 else
-  fail "no bump-backpropagation-version.sh invocation"
+  fail "no auto-version.sh call given build_affecting_pathspecs and --lockfile Cargo.lock"
 fi
 
 if grep -qE '^[[:space:]]*if:[[:space:]]*steps\.[A-Za-z0-9_-]+\.outputs\.' "$WORKFLOW"; then

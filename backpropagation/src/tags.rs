@@ -15,6 +15,7 @@
 use crate::creature_io::ObservationWidth;
 use crate::variational::record::VARIATIONAL_TAG;
 use neat_core::CreatureExport;
+use neat_core::float_format::format_g;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -156,49 +157,6 @@ fn format_score_improved(score: f64, opening: f64) -> String {
     } else {
         format!("score: {formatted} improved by {}", format_g(delta, 3))
     }
-}
-
-fn format_g(v: f64, prec: usize) -> String {
-    if !v.is_finite() {
-        return format!("{v}");
-    }
-    if v == 0.0 {
-        return "0".to_string();
-    }
-    let prec = prec.max(1);
-    let abs = v.abs();
-    let exp = abs.log10().floor() as i32;
-    if exp < -4 || exp >= prec as i32 {
-        let digits = prec.saturating_sub(1);
-        let s = format!("{v:.digits$e}");
-        return trim_g_scientific(&s);
-    }
-    let decimals = (prec as i32 - exp - 1).max(0) as usize;
-    let s = format!("{v:.decimals$}");
-    trim_trailing_zeros_and_dot(&s)
-}
-
-fn trim_g_scientific(s: &str) -> String {
-    let Some((mant, exp)) = s.split_once('e') else {
-        return s.to_string();
-    };
-    let mant = trim_trailing_zeros_and_dot(mant);
-    let exp_i: i32 = exp.parse().unwrap_or(0);
-    format!("{mant}e{exp_i:+03}")
-}
-
-fn trim_trailing_zeros_and_dot(s: &str) -> String {
-    if !s.contains('.') {
-        return s.to_string();
-    }
-    let mut out = s.to_string();
-    while out.ends_with('0') {
-        out.pop();
-    }
-    if out.ends_with('.') {
-        out.pop();
-    }
-    out
 }
 
 fn creature_value_with_meta(
