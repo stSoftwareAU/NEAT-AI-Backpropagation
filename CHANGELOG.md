@@ -760,6 +760,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The library stays in memory after a caller closes it, on Linux (issue
+  #268).** Deno closes it when the worker that opened it ends, and Rust's
+  clean-up code then ran where the library used to be, which could end the whole
+  process.
+
 - The adaptive and warm-restart learning-rate schedules now match NEAT-AI's
   deleted TypeScript `calculateLearningRate` (NEAT-AI #4241). Adaptive decays by
   `sqrt(decay)` per epoch and boosts ×1.3 on a plateau (error ratio 0.95–1) and

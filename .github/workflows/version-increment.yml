@@ -29,6 +29,7 @@ on:
       # scripts/build-affecting-paths.sh (check-version-increment-workflow.sh
       # fails the PR when one is missing).
       - "backpropagation/src/**"
+      - "backpropagation/build.rs"
       - "backpropagation/Cargo.toml"
       - "Cargo.toml"
       - "Cargo.lock"

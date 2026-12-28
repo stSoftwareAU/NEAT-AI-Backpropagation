@@ -55,6 +55,7 @@ on:
       - Develop
     paths:
       - "backpropagation/src/**"
+      - "backpropagation/build.rs"
       - "backpropagation/Cargo.toml"
       - "Cargo.toml"
       - "Cargo.lock"
