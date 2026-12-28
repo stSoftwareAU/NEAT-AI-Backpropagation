@@ -501,13 +501,14 @@ fn resolve_variational(req: &TrainRequest<'_>) -> Result<ResolvedSettings, Strin
 
 /// Refuse held-out data that could not be scored, before any training.
 fn validate_held_out(dir: &Path, config: &TrainingDataConfig) -> Result<(), String> {
-    if corpus_identity(dir)
-        .map_err(|e| format!("heldOut {e}"))?
-        .is_none()
-    {
+    let at = |e: &dyn std::fmt::Display| format!("heldOut '{}': {e}", dir.display());
+    // Core lists a missing directory as empty, so open it first.
+    fs::read_dir(dir).map_err(|e| at(&e))?;
+    let paths = find_bin_files(dir).map_err(|e| at(&e))?;
+    if paths.is_empty() {
         return Err(format!("heldOut '{}' holds no .bin files", dir.display()));
     }
-    for path in find_bin_files(dir).map_err(|e| format!("heldOut '{}': {e}", dir.display()))? {
+    for path in paths {
         // Core's reader refuses a file that ends mid-record.
         let records = SeekingRecordReader::open(&path, config.clone())
             .map_err(|e| format!("heldOut '{}': {e}", path.display()))?
@@ -1083,7 +1084,11 @@ pub fn run_train_until(
         run_seed: req.seed,
         settings,
         creature_text: &text,
-        corpus: corpus_identity(req.training_data).map_err(|e| format!("training data {e}"))?,
+        corpus: corpus_identity(
+            req.training_data,
+            &TrainingDataConfig::new(incumbent.input, incumbent.output),
+        )
+        .map_err(|e| format!("training data {e}"))?,
         budget: RunBudget {
             epochs: req.epochs,
             max_records: req.max_records,
