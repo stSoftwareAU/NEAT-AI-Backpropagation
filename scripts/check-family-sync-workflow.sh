@@ -19,15 +19,15 @@
 #      be reported as synced.
 #   6. Run `scripts/family-pins.sh`, so the neat-core pin is refreshed to the
 #      latest release on every PR.
-#   7. Stage `Cargo.lock` in the commit, so a moved pin is actually committed —
-#      inline, or through the shared push action's `paths:` input (issue #164).
+#   7. Stage `Cargo.lock` in the commit (the shared push action's `add-paths:`
+#      input), so a moved pin is actually committed.
 #   8. Gate the commit/push behind a change-detection output (idempotent).
-#   9. Rebase before pushing, so a branch that moved meanwhile is not rejected —
-#      inline, or by delegating to the shared push action, which rebases.
+#   9. Push through NEAT-AI-core's `bot-push` action, which rebases first, so a
+#      branch that moved meanwhile is not rejected (NEAT-AI-core#1105).
 #  10. Refuse to push onto a fork's PR branch.
 #  11. Check out with `persist-credentials: false`.
 #  12. Pin every action to a 40-character commit SHA.
-#  13. Authenticate the push App token -> ACTIONS_PUSH -> GITHUB_TOKEN.
+#  13. Give that action ACTIONS_PUSH as its fallback token.
 #  14. Use strict bash (`set -euo pipefail`).
 set -euo pipefail
 
@@ -127,9 +127,8 @@ joined_lines() {
   '
 }
 
-# Staged either by an inline `git add`, or by the `paths:` input of the shared
-# push action the workflow delegates to (issue #164).
-if joined_lines "$WORKFLOW" | grep -E '(^|[[:space:]])(add|paths:)([[:space:]]|$)[^#]*Cargo\.lock' >/dev/null; then
+# Staged by the `add-paths:` input of the shared push action.
+if joined_lines "$WORKFLOW" | grep -E '(^|[[:space:]])add-paths:([[:space:]]|$)[^#]*Cargo\.lock' >/dev/null; then
   ok "commit stages Cargo.lock, so a moved pin is committed"
 else
   fail "the commit does not stage Cargo.lock — a moved pin would be left in the runner's working tree (issue #153)"
@@ -142,17 +141,12 @@ else
 fi
 
 # Comment lines are stripped first: the rule has to be satisfied by a real
-# `git ... rebase` command, never by the workflow's own prose about rebasing.
-# Delegating the push to the shared composite action satisfies it too — that
-# action rebases, and check-push-branch-changes-action.sh is what holds it to
-# that (issue #164).
-if grep -vE '^[[:space:]]*#' "$WORKFLOW" | grep -E '(^|[[:space:]])rebase([[:space:]]|$)' >/dev/null; then
-  ok "rebases before pushing"
-elif grep -vE '^[[:space:]]*#' "$WORKFLOW" |
-  grep -qE 'uses:[[:space:]]*\./\.github/actions/push-branch-changes'; then
-  ok "pushes through ./.github/actions/push-branch-changes, which rebases first"
+# step, never by the workflow's own prose about it.
+if grep -vE '^[[:space:]]*#' "$WORKFLOW" |
+  grep -E 'uses:[[:space:]]*stSoftwareAU/NEAT-AI-core/\.github/actions/bot-push@' >/dev/null; then
+  ok "pushes through NEAT-AI-core's bot-push action, which rebases first"
 else
-  fail "no rebase command before the push — a branch that moved meanwhile is rejected as non-fast-forward (a comment mentioning rebase does not count)"
+  fail "does not push through stSoftwareAU/NEAT-AI-core/.github/actions/bot-push — a second push recipe would miss its rebase and token handling (NEAT-AI-core#1105)"
 fi
 
 if grep -qE 'github\.event\.pull_request\.head\.repo\.full_name[[:space:]]*==' "$WORKFLOW" \
@@ -177,10 +171,10 @@ else
   fail "action reference not pinned to a commit SHA: ${UNPINNED//$'\n'/; }"
 fi
 
-if grep -qE 'secrets\.ACTIONS_PUSH[[:space:]]*\|\|[[:space:]]*secrets\.GITHUB_TOKEN' "$WORKFLOW"; then
-  ok "push authenticates with ACTIONS_PUSH (GITHUB_TOKEN fallback)"
+if grep -qE 'push-pat:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH[[:space:]]*\}\}' "$WORKFLOW"; then
+  ok "bot-push is given ACTIONS_PUSH as its fallback token"
 else
-  fail "no 'secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN' — bot pushes will gate PR checks behind Approve and run"
+  fail "push-pat is not secrets.ACTIONS_PUSH — bot pushes will gate PR checks behind Approve and run"
 fi
 
 if grep -qE 'set[[:space:]]+-euo[[:space:]]+pipefail' "$WORKFLOW"; then

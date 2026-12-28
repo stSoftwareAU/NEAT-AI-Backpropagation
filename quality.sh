@@ -50,10 +50,7 @@ echo "Validating version-increment PR workflow (runlib contract)..."
 ./scripts/test-check-version-increment-workflow.sh
 ./scripts/check-version-increment-workflow.sh
 
-echo "Validating the shared push-branch-changes composite action (issue #164)..."
-./scripts/test-push-branch-changes-action.sh
-./scripts/test-check-push-branch-changes-action.sh
-./scripts/check-push-branch-changes-action.sh
+echo "Validating that bot pushes are isolated and shared..."
 ./scripts/test-check-push-job-isolation.sh
 ./scripts/check-push-job-isolation.sh
 

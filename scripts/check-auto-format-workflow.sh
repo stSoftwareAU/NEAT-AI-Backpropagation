@@ -9,7 +9,7 @@
 #   5. Gate commit/push behind a change-detection output (idempotent).
 #   6. Refuse to push onto a fork's PR branch.
 #   7. Use strict bash (`set -euo pipefail`).
-#   8. Authenticate the push with ACTIONS_PUSH (GITHUB_TOKEN fallback).
+#   8. Give the shared push action ACTIONS_PUSH as its fallback token.
 #   9. Cover milestone branches — a `pull_request` branch filter that omits
 #      `milestone/*` leaves every milestone sub-issue PR ungated (Issue #27).
 set -euo pipefail
@@ -88,10 +88,10 @@ else
   fail "no 'set -euo pipefail' in run: blocks — failures may be swallowed"
 fi
 
-if grep -qE 'secrets\.ACTIONS_PUSH[[:space:]]*\|\|[[:space:]]*secrets\.GITHUB_TOKEN' "$WORKFLOW"; then
-  ok "push authenticates with ACTIONS_PUSH (GITHUB_TOKEN fallback)"
+if grep -qE 'push-pat:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH[[:space:]]*\}\}' "$WORKFLOW"; then
+  ok "bot-push is given ACTIONS_PUSH as its fallback token"
 else
-  fail "no 'secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN' — bot pushes will gate PR checks behind Approve and run"
+  fail "push-pat is not secrets.ACTIONS_PUSH — bot pushes will gate PR checks behind Approve and run"
 fi
 
 # Emit one branch pattern per line from the workflow's `pull_request.branches`
