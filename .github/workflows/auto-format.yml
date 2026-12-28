@@ -116,17 +116,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Mint, commit and push all live in the shared composite action, so the
-      # push credential has one home across the three pushing workflows
-      # (Issue #164). Sources and the lockfile are all cargo fmt and cargo
-      # update touch.
+      # Mint, commit and push all live in NEAT-AI-core's shared action, so the
+      # push credential has one home across the whole family
+      # (NEAT-AI-core#1105). Sources and the lockfile are all cargo fmt and
+      # cargo update touch.
       - name: Commit and push rustfmt / lock sync fixes
-        uses: ./.github/actions/push-branch-changes
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: ${{ needs.auto-format.outputs.commit_message }}
           patch-artifact: auto-format
-          paths: "*.rs Cargo.lock"
+          add-paths: "*.rs Cargo.lock"
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          fallback-token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
+          push-pat: ${{ secrets.ACTIONS_PUSH }}

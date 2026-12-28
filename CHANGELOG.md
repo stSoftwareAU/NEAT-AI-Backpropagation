@@ -563,6 +563,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Bot commits go through NEAT-AI-core's shared `bot-push` action
+  (NEAT-AI-core#1105).** The auto-format, family-sync and version-increment
+  workflows no longer use this repository's own copy of the push recipe, which
+  is removed with its three check scripts. `scripts/check-push-job-isolation.sh`
+  now also fails a workflow that pushes, or mints a push token, by itself.
 - **The learning layout, back propagation settings, learning signals and `%g`
   formatting now come from NEAT-AI-core (NEAT-AI-core#1104).** This repository's
   copies are deleted, so a fix in core reaches it. `PropagateLayout` is no
@@ -761,8 +766,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   — is now marked `🌀` and drops the word "Backprop":
   `🌀 · 2 accepts / 4 epochs · score: … improved by …` (issue #31).
 - **Training results change for creatures with `Mish` neurons, and for some with
-  `LogSigmoid` neurons.** `neat-core` moves from v0.49.3 to v0.50.5, which
-  corrects two slopes. `Mish` now has its true slope (NEAT-AI-core#1103), and
+  `LogSigmoid` neurons.** `neat-core` has moved from v0.49.3 to v0.50,
+  which corrects two slopes. `Mish` now has its true slope (NEAT-AI-core#1103), and
   `LogSigmoid` has a slope of 1 instead of NaN for inputs below about -88.73
   (NEAT-AI-core#1122).
 
