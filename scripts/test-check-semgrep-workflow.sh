@@ -47,339 +47,66 @@ expect_exit() {
   PASSED=$((PASSED + 1))
 }
 
-valid=$(write_workflow valid <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-      - "milestone/**"
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          fetch-depth: 0
-      - name: Semgrep scan
-        run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors
-YAML
-)
-expect_exit "accepts a digest-pinned container running 'semgrep ci'" 0 "$valid"
+ACTION='stSoftwareAU/NEAT-AI-core/.github/actions/semgrep'
+SHA='02b576d512f8c638f9839d4ab398fdd2267a1e5b'
 
-# A different shape entirely — pip-installed CLI, `semgrep scan`, wildcard base
-# branches — must also pass, so the checker enforces the policy rather than one
-# hard-coded file.
-pip_variant=$(write_workflow pip-variant <<'YAML'
+# workflow NAME BRANCHES USES [EXTRA_JOB_LINE] → echoes the fixture path.
+workflow() {
+  write_workflow "$1" <<YAML
 name: Semgrep
 on:
   pull_request:
-    branches: ["*"]
+    branches: $2
 permissions:
   contents: read
 jobs:
   semgrep:
     runs-on: ubuntu-latest
+${4:-    timeout-minutes: 20}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - name: Semgrep scan
-        run: |
-          set -euo pipefail
-          pip install --user semgrep==1.173.0
-          semgrep scan --config p/default --error
+      - uses: $3
 YAML
-)
-expect_exit "accepts a version-pinned pip install running 'semgrep scan'" 0 "$pip_variant"
+}
+
+expect_exit "accepts the committed workflow" 0 \
+  "$SCRIPT_DIR/../.github/workflows/semgrep.yml"
+expect_exit "accepts the shared action at a commit SHA" 0 \
+  "$(workflow valid '[Develop]' "$ACTION@$SHA  # v0.48.5")"
+# A Dependabot bump writes another SHA; the checker must not need an edit too.
+expect_exit "accepts another commit SHA and wildcard base branches" 0 \
+  "$(workflow bumped '["*"]' "$ACTION@${SHA//0/f}")"
 
 expect_exit "reports a missing workflow with exit 2" 2 \
-  "$WORK_DIR/does-not-exist.yml" "not found"
+  "$WORK_DIR/absent.yml" "not found"
 
-no_pr=$(write_workflow no-pr <<'YAML'
+no_pr=$(write_workflow no-pr <<YAML
 name: Semgrep
 on:
   push:
-    branches:
-      - Develop
-permissions:
-  contents: read
+    branches: [Develop]
 jobs:
   semgrep:
     runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors
+      - uses: $ACTION@$SHA
 YAML
 )
 expect_exit "rejects a workflow with no pull_request trigger" 1 "$no_pr" "pull_request"
-
-wrong_branch=$(write_workflow wrong-branch <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - main
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors
-YAML
-)
 expect_exit "rejects a pull_request trigger that skips the default branch" 1 \
-  "$wrong_branch" "Develop"
+  "$(workflow wrong-branch '[main]' "$ACTION@$SHA")" "does not cover Develop"
 
-no_scan=$(write_workflow no-scan <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - name: Semgrep
-        run: echo "static analysis would go here"
-YAML
-)
-expect_exit "rejects a workflow that never runs a scan" 1 "$no_scan" "no semgrep scan"
-
-no_config=$(write_workflow no-config <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --no-suppress-errors
-YAML
-)
-expect_exit "rejects a scan with no ruleset configured" 1 "$no_config" "ruleset"
-
-swallowed=$(write_workflow swallowed <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors || true
-YAML
-)
-expect_exit "rejects a scan whose exit code is swallowed by '|| true'" 1 \
-  "$swallowed" "exit code"
-
-continue_on_error=$(write_workflow continue-on-error <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors
-YAML
-)
+expect_exit "rejects a workflow that never runs the shared scan" 1 \
+  "$(workflow no-scan '[Develop]' "actions/checkout@$SHA")" "commit SHA"
+expect_exit "rejects the shared action at a movable tag" 1 \
+  "$(workflow tag '[Develop]' "$ACTION@v0.48.5")" "commit SHA"
+expect_exit "rejects the shared action at a branch" 1 \
+  "$(workflow branch '[Develop]' "$ACTION@Develop")" "commit SHA"
+expect_exit "rejects a commented-out scan" 1 \
+  "$(workflow commented '[Develop]' "actions/checkout@$SHA
+      # - uses: $ACTION@$SHA")" "commit SHA"
 expect_exit "rejects continue-on-error, which lets a finding merge" 1 \
-  "$continue_on_error" "continue-on-error"
-
-suppressed=$(write_workflow suppressed <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --suppress-errors
-YAML
-)
-expect_exit "rejects an explicit '--suppress-errors', which hides a crashed scan" 1 \
-  "$suppressed" "suppress-errors"
-
-default_suppress=$(write_workflow default-suppress <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default
-YAML
-)
-expect_exit "rejects 'semgrep ci' without --no-suppress-errors (its default hides errors)" 1 \
-  "$default_suppress" "--no-suppress-errors"
-
-lax_bash=$(write_workflow lax-bash <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          semgrep ci --config p/default --no-suppress-errors
-YAML
-)
-expect_exit "rejects a scan step that does not run under strict bash" 1 \
-  "$lax_bash" "set -euo pipefail"
-
-unpinned_action=$(write_workflow unpinned-action <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep@sha256:67319956da3dcb58baf5b322899c15458e3963e7018a86aeeb5cd224e69cb77a
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors
-YAML
-)
-expect_exit "rejects an action pinned to a movable tag" 1 "$unpinned_action" \
-  "actions/checkout@v6"
-
-floating_image=$(write_workflow floating-image <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    container:
-      image: semgrep/semgrep:latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          semgrep ci --config p/default --no-suppress-errors
-YAML
-)
-expect_exit "rejects a container image pinned to a movable tag" 1 \
-  "$floating_image" "digest"
-
-unpinned_pip=$(write_workflow unpinned-pip <<'YAML'
-name: Semgrep
-on:
-  pull_request:
-    branches:
-      - Develop
-permissions:
-  contents: read
-jobs:
-  semgrep:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: |
-          set -euo pipefail
-          pip install --user semgrep
-          semgrep scan --config p/default --error
-YAML
-)
-expect_exit "rejects an unpinned 'pip install semgrep'" 1 "$unpinned_pip" \
-  "pip install"
-
-# The committed workflow with the token put back.
-with_token="$WORK_DIR/with-token.yml"
-awk '
-  { print }
-  /- name: Semgrep scan/ {
-    print "        env:"
-    print "          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}"
-  }
-' "$SCRIPT_DIR/../.github/workflows/semgrep.yml" >"$with_token"
-expect_exit "rejects a scan given SEMGREP_APP_TOKEN" 1 "$with_token" \
-  "SEMGREP_APP_TOKEN is in scope"
+  "$(workflow continue-on-error '[Develop]' "$ACTION@$SHA" '    continue-on-error: true')" \
+  "continue-on-error"
 
 echo "check-semgrep-workflow tests: $PASSED passed, $FAILED failed"
 if [[ "$FAILED" -ne 0 ]]; then

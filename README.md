@@ -1338,16 +1338,12 @@ either the action or the CLI from an unpinned or unverified source.
 
 CodeQL and Semgrep read the same tree with independently maintained rules, so a
 pattern one engine misses the other still has a chance of catching.
-[`semgrep.yml`](./.github/workflows/semgrep.yml) runs `semgrep ci --config
-p/default` on every pull request, inside the official Semgrep image pinned to a
-`@sha256:` digest — and unlike the Rust-only CodeQL analysis it also reads the
-repository's shell scripts and workflow YAML.
-
-`semgrep ci` suppresses its own errors by default: when Semgrep itself fails it
-exits 0, and a crashed scan reads as a clean one. The job passes
-`--no-suppress-errors` so that failure blocks the merge like any finding.
-The job is given no `SEMGREP_APP_TOKEN`: `semgrep ci` refuses `--config` when
-that token is set, so configuring the secret would stop the scan.
+[`semgrep.yml`](./.github/workflows/semgrep.yml) scans the repository with
+Semgrep's `p/default` rules on every pull request and, unlike the Rust-only
+CodeQL analysis, also reads its shell scripts and workflow YAML. The scan is
+NEAT-AI-core's shared action, pinned to a core commit SHA (NEAT-AI-core#1106).
+The one Semgrep version the family runs lives there, and so does failing the job
+when Semgrep itself crashes.
 
 One `p/default` rule is excluded, named and justified in the workflow:
 `renovate-missing-minimum-release-age` demands a ≥ 7-day embargo on every
@@ -1359,18 +1355,15 @@ inline `nosemgrep` is not available.
 
 ```mermaid
 flowchart LR
-    A[PR to Develop] --> B["semgrep/semgrep image<br/>pinned by digest"]
-    B --> C["semgrep ci --config p/default<br/>--no-suppress-errors"]
-    C --> D["finding → job fails"]
-    C --> E["semgrep error → job fails"]
+    A[PR to Develop] --> B["NEAT-AI-core's Semgrep action<br/>pinned by commit SHA"]
+    B --> D["finding → job fails"]
+    B --> E["semgrep error → job fails"]
 ```
 
 `scripts/check-semgrep-workflow.sh` gates that policy in `quality.sh` and CI:
 it fails if the workflow is missing, does not run on pull requests to
-`Develop`, never invokes a scan, configures no rule set, neuters the verdict
-(`|| true`, `continue-on-error: true`, `--suppress-errors`), drops
-`--no-suppress-errors`, runs the scan outside strict bash, or pulls the action,
-container image, or CLI from an unpinned source.
+`Develop`, does not call the shared action at a commit SHA, or neuters the
+verdict with `continue-on-error: true`.
 
 ## Workflow linting
 
