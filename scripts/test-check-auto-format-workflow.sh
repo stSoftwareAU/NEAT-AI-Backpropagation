@@ -73,11 +73,9 @@ jobs:
           cargo update -p neat-core
       - name: Commit
         if: steps.detect.outputs.changed == 'true'
-        env:
-          GH_PAT: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git push origin HEAD
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
+        with:
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
 )
 expect_exit "accepts a block-style filter covering milestone branches" 0 "$milestone_block"
@@ -101,11 +99,9 @@ jobs:
           cargo update -p neat-core
       - name: Commit
         if: steps.detect.outputs.changed == 'true'
-        env:
-          GH_PAT: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git push origin HEAD
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
+        with:
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
 )
 expect_exit "accepts a flow-style filter covering milestone branches" 0 "$milestone_flow"
@@ -128,11 +124,9 @@ jobs:
           cargo update -p neat-core
       - name: Commit
         if: steps.detect.outputs.changed == 'true'
-        env:
-          GH_PAT: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git push origin HEAD
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
+        with:
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
 )
 expect_exit "accepts no branch filter at all (every PR is gated)" 0 "$no_filter"
@@ -159,11 +153,9 @@ jobs:
           cargo update -p neat-core
       - name: Commit
         if: steps.detect.outputs.changed == 'true'
-        env:
-          GH_PAT: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git push origin HEAD
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
+        with:
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
 )
 expect_exit "rejects a filter that skips milestone branches" 1 \
@@ -190,15 +182,18 @@ jobs:
           cargo update -p neat-core
       - name: Commit
         if: steps.detect.outputs.changed == 'true'
-        env:
-          GH_PAT: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git push origin HEAD
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
+        with:
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
 )
 expect_exit "rejects a single literal milestone branch as coverage" 1 \
   "$literal_milestone" "milestone"
+
+no_push_pat="$WORK_DIR/no-push-pat.yml"
+grep -v 'push-pat:' "$milestone_block" >"$no_push_pat"
+expect_exit "rejects a push with no ACTIONS_PUSH fallback" 1 \
+  "$no_push_pat" "ACTIONS_PUSH"
 
 expect_exit "reports a missing workflow with exit 2" 2 \
   "$WORK_DIR/does-not-exist.yml" "not found"

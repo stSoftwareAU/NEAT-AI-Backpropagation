@@ -26,10 +26,9 @@
 # change over as a patch, and the `commit` job commits that without running it
 # (Issue #258).
 #
-# The refreshed copies are committed and pushed by
-# `.github/actions/push-branch-changes`, the one copy of the push recipe this
-# repository's three pushing workflows share (App token -> ACTIONS_PUSH ->
-# GITHUB_TOKEN, issue #164). It rebases first, so a PR branch that moved while
+# The refreshed copies are committed and pushed by NEAT-AI-core's `bot-push`
+# action, the one copy of the push recipe the family shares (App token ->
+# ACTIONS_PUSH -> GITHUB_TOKEN, NEAT-AI-core#1105). It rebases first, so a PR branch that moved while
 # this job ran is not rejected as non-fast-forward.
 name: Family Sync
 
@@ -162,18 +161,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Mint, commit and push all live in the shared composite action, so the
+      # Mint, commit and push all live in NEAT-AI-core's shared action, so the
       # push credential — and the rebase that keeps a branch which moved
-      # meanwhile pushable — have one home across the three pushing workflows
-      # (Issue #164). A rebase conflict here means the branch edits the copied
+      # meanwhile pushable — have one home across the whole family
+      # (NEAT-AI-core#1105). A rebase conflict here means the branch edits the copied
       # helpers too: re-copy them from NEAT-AI-core Develop by hand.
       - name: Commit and push the refreshed copies and pin
-        uses: ./.github/actions/push-branch-changes
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
           patch-artifact: family-sync
-          paths: scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
+          add-paths: scripts/runlib.sh scripts/cargo-build-cleanup.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          fallback-token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
+          push-pat: ${{ secrets.ACTIONS_PUSH }}

@@ -47,9 +47,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: ./.github/actions/push-branch-changes
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          fallback-token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
 )"
 expect_exit "accepts scripts and push in separate jobs" 0 "$split"
@@ -86,12 +86,36 @@ jobs:
   bump:
     steps:
       - run: ./scripts/auto-version.sh
-      - uses: ./.github/actions/push-branch-changes
+      - uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
 YAML
 )"
 expect_exit "rejects a script in a job given a push secret" 1 "$secret" "bump"
+
+own_push="$(write_workflow own-push <<'YAML'
+permissions:
+  contents: read
+jobs:
+  push:
+    permissions:
+      contents: write
+    steps:
+      - run: git -c core.hooksPath=/dev/null push origin "HEAD:$PR_HEAD_REF"
+YAML
+)"
+expect_exit "rejects a workflow that pushes by itself" 1 "$own_push" "bot-push"
+
+own_mint="$(write_workflow own-mint <<'YAML'
+permissions:
+  contents: read
+jobs:
+  push:
+    steps:
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+YAML
+)"
+expect_exit "rejects a workflow that mints its own push token" 1 "$own_mint" "bot-push"
 
 mkdir "$WORK_DIR/empty"
 expect_exit "an empty workflows directory is not a pass" 2 "$WORK_DIR/empty"

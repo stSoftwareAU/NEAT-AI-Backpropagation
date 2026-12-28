@@ -246,13 +246,13 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.49.3"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.49.3#805bddb97c4a6f3774eb027105774153c97a7264"
+version = "0.50.3"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.50.3#d48e933ea752456721fef3d2750cc7d604b90535"
 
 [[package]]
 name = "neat-core"
-version = "0.49.3"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.49.3#805bddb97c4a6f3774eb027105774153c97a7264"
+version = "0.50.3"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.50.3#d48e933ea752456721fef3d2750cc7d604b90535"
 dependencies = [
  "neat-compact-f32",
  "serde",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_backpropagation"
-version = "0.1.74"
+version = "0.1.75"
 dependencies = [
  "clap",
  "neat-core",
