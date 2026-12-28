@@ -75,16 +75,12 @@ jobs:
           fi
       - name: Commit and push the refreshed copies
         if: steps.sync.outputs.changed == 'true'
-        env:
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          GH_PAT: ${{ steps.push-token.outputs.token || secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git add scripts/runlib.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
-          git commit -m "chore: sync NEAT-AI-core helpers and move the neat-core pin"
-          git fetch origin "$PR_HEAD_REF"
-          git rebase FETCH_HEAD
-          git push origin "HEAD:$PR_HEAD_REF"
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
+        with:
+          branch: ${{ github.event.pull_request.head.ref }}
+          commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
+          add-paths: scripts/runlib.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
+          push-pat: ${{ secrets.ACTIONS_PUSH }}
 YAML
   printf '%s' "$path"
 }
@@ -129,39 +125,6 @@ expect_exit "accepts the committed family-sync workflow" 0 \
 
 expect_exit "accepts a workflow satisfying every rule" 0 "$(write_valid valid)"
 
-# The committed shape since issue #164: the commit/push step is the shared
-# composite action, so staging and rebasing are satisfied by the delegation
-# rather than by inline git commands.
-write_delegated() {
-  local path
-  path="$(write_valid "$1")"
-  {
-    sed '/- name: Commit and push the refreshed copies/,$d' "$path"
-    cat <<'YAML'
-      - name: Commit and push the refreshed copies
-        if: steps.sync.outputs.changed == 'true'
-        uses: ./.github/actions/push-branch-changes
-        with:
-          branch: ${{ github.event.pull_request.head.ref }}
-          commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
-          paths: scripts/runlib.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
-          fallback-token: ${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-YAML
-  } >"$path.edited"
-  mv "$path.edited" "$path"
-  printf '%s' "$path"
-}
-
-expect_exit "accepts a workflow that delegates the push to the shared action" 0 \
-  "$(write_delegated delegated)"
-
-delegated_no_lock="$(write_delegated delegated-no-lock)"
-sed 's| backpropagation/Cargo.toml Cargo.lock||' "$delegated_no_lock" \
-  >"$delegated_no_lock.edited"
-mv "$delegated_no_lock.edited" "$delegated_no_lock"
-expect_exit "rejects a delegated push whose paths omit Cargo.lock" 1 \
-  "$delegated_no_lock" "does not stage Cargo.lock"
-
 expect_exit "rejects a workflow with no pull_request trigger" 1 \
   "$(break_rule no-pr 's/^  pull_request:/  workflow_dispatch:/')" \
   "no pull_request trigger"
@@ -198,7 +161,7 @@ expect_exit "rejects a workflow that never runs family-pins.sh" 1 \
   "the neat-core pin would never move"
 
 expect_exit "rejects a commit that does not stage Cargo.lock" 1 \
-  "$(break_rule no-lock-staged 's|git add .*|git add scripts/runlib.sh|')" \
+  "$(break_rule no-lock-staged 's|add-paths: .*|add-paths: scripts/runlib.sh|')" \
   "does not stage Cargo.lock"
 
 expect_exit "rejects a fetch that ignores HTTP errors" 1 \
@@ -209,18 +172,18 @@ expect_exit "rejects an unconditional commit/push" 1 \
   "$(break_rule no-guard "/if: steps.sync.outputs.changed/d")" \
   "no conditional"
 
-expect_exit "rejects a push with no rebase" 1 \
-  "$(break_rule no-rebase '/git rebase FETCH_HEAD/d')" \
-  "rebase"
+expect_exit "rejects a push that is not the shared action" 1 \
+  "$(break_rule own-push 's|uses: stSoftwareAU/.*|run: git push|')" \
+  "bot-push"
 
-commented_rebase="$(write_valid commented-rebase)"
+commented_push="$(write_valid commented-push)"
 {
-  echo "# The rebase before the push keeps a moved branch pushable."
-  grep -v 'git rebase FETCH_HEAD' "$commented_rebase"
-} >"$commented_rebase.edited"
-mv "$commented_rebase.edited" "$commented_rebase"
-expect_exit "rejects a rebase that exists only in a comment" 1 \
-  "$commented_rebase" "rebase"
+  echo "# uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074"
+  grep -v 'actions/bot-push@' "$commented_push"
+} >"$commented_push.edited"
+mv "$commented_push.edited" "$commented_push"
+expect_exit "rejects a shared push that exists only in a comment" 1 \
+  "$commented_push" "bot-push"
 
 expect_exit "rejects a missing fork guard" 1 \
   "$(break_rule no-fork-guard '/head.repo.full_name/d')" \
@@ -235,7 +198,7 @@ expect_exit "rejects an action pinned to a tag" 1 \
   "commit SHA"
 
 expect_exit "rejects a push with no ACTIONS_PUSH fallback" 1 \
-  "$(break_rule no-push-token 's/secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN/secrets.GITHUB_TOKEN/')" \
+  "$(break_rule no-push-token '/push-pat:/d')" \
   "ACTIONS_PUSH"
 
 expect_exit "rejects run blocks without strict bash" 1 \
