@@ -33,11 +33,6 @@ pub fn exact_derivative(squash: SquashType, hint: f32, activation: f32) -> f64 {
         // The forward cap on the pre-activation.
         SquashType::Selu if x > 709.0 => 0.0,
         SquashType::Softsign if x.abs() / (1.0 + x.abs()) >= 0.99 => 0.0,
-        // Core's formula is not the derivative of `x * tanh(softplus(x))`.
-        SquashType::Mish => {
-            let t = f64::from(hint.exp().ln_1p()).tanh();
-            t + x * (1.0 - t * t) / (1.0 + (-x).exp())
-        }
         // Core caps its slope; the forward clamps the output instead.
         SquashType::Tan => {
             let t = x.tan();

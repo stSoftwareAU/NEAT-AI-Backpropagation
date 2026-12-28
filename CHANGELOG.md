@@ -560,6 +560,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `neat-core` v0.50.0 corrects the `Mish` slope, so **training results change
+  for creatures with `Mish` neurons**: the old slope was about five times too
+  small at an input of 5 and held at 0 where the curve falls. Bayes by Backprop
+  had its own correct copy, which is gone now that core's is right
+  (NEAT-AI-core#1103).
 - **The learning layout, back propagation settings, learning signals and `%g`
   formatting now come from NEAT-AI-core (NEAT-AI-core#1104).** This repository's
   copies are deleted, so a fix in core reaches it. `PropagateLayout` is no
