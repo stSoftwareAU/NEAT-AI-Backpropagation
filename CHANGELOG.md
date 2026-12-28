@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **The Semgrep check now runs NEAT-AI-core's shared scan (NEAT-AI-core#1106).**
+  Semgrep moves from 1.173.0 to the family's 1.175.0, and the scan covers the
+  whole repository. Later versions arrive as Dependabot bumps of the action.
 - **Bot jobs no longer run scripts beside a push credential (issue #258).** The
   family-sync, version-increment and auto-format jobs run scripts, some fetched
   from NEAT-AI-core moments earlier, so they can now only read the repository. A
