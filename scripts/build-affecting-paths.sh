@@ -16,6 +16,7 @@
 # shellcheck disable=SC2034  # sourced by the bump and workflow-check scripts
 BUILD_AFFECTING_PATHS=(
   "backpropagation/src/**"
+  "backpropagation/build.rs"
   "backpropagation/Cargo.toml"
   "Cargo.toml"
   "Cargo.lock"
