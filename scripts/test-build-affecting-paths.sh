@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WHAT-tests for the auto version bump (issue #95).
+# WHAT-tests for the paths that bump the crate version (issue #95).
 #
 # Unattended machines rebuild `neat_ai_backpropagation` only when the crate
 # version in `backpropagation/Cargo.toml` changes (runlib.sh `ensure_lib_built`
@@ -7,13 +7,14 @@
 # that alters the built artefact must therefore bump the version — not just
 # changes under `backpropagation/src/`.
 #
-# Covers: each build-affecting path triggers a bump, non-build-affecting paths
-# do not, and a real (non `--check`) run rewrites both the manifest and the
-# lockfile exactly once.
+# Covers: each path in `build-affecting-paths.sh` triggers a bump when handed to
+# NEAT-AI-core's `auto-version.sh` the way the workflow does, other paths do
+# not, and a real (non `--check`) run rewrites both the manifest and the
+# lockfile exactly once. The script's own rules are tested in NEAT-AI-core.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUMPER="$SCRIPT_DIR/bump-backpropagation-version.sh"
+BUMPER="$SCRIPT_DIR/auto-version.sh"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -24,6 +25,19 @@ if [[ ! -x "$BUMPER" ]]; then
   echo "FAIL: bumper not found or not executable: $BUMPER" >&2
   exit 2
 fi
+
+# shellcheck source=scripts/build-affecting-paths.sh
+source "$SCRIPT_DIR/build-affecting-paths.sh"
+PATHSPECS=()
+while IFS= read -r pathspec; do
+  PATHSPECS+=("$pathspec")
+done < <(build_affecting_pathspecs)
+
+# bump [--check] — the workflow's call, run in the fixture against its Develop.
+bump() {
+  "$BUMPER" --base-ref Develop "$@" --lockfile Cargo.lock \
+    backpropagation/Cargo.toml "${PATHSPECS[@]}"
+}
 
 # expect_exit DESCRIPTION EXPECTED_CODE COMMAND...
 expect_exit() {
@@ -141,8 +155,7 @@ while IFS= read -r row; do
     exit 2
   fi
   branch_with "$name" "$file" "$line"
-  expect_exit "$description" "$expected" \
-    "$BUMPER" --repo-root "$FIXTURE" --base-ref Develop --check
+  expect_exit "$description" "$expected" bump --check
   if [[ "$expected" -eq 0 ]]; then
     CHECKED_FILES="$CHECKED_FILES$file"$'\n'
   fi
@@ -150,10 +163,8 @@ done <<<"$CHECK_CASES"
 
 # The table must mirror the canonical list, so a path added to
 # build-affecting-paths.sh fails here until a case covers it.
-# shellcheck source=scripts/build-affecting-paths.sh
-source "$SCRIPT_DIR/build-affecting-paths.sh"
 UNCOVERED=""
-while IFS= read -r pathspec; do
+for pathspec in "${PATHSPECS[@]}"; do
   covered=0
   while IFS= read -r checked; do
     if [[ "$checked" == "$pathspec" || "$checked" == "$pathspec"/* ]]; then
@@ -164,7 +175,7 @@ while IFS= read -r pathspec; do
   if [[ "$covered" -eq 0 ]]; then
     UNCOVERED="$UNCOVERED $pathspec"
   fi
-done < <(build_affecting_pathspecs)
+done
 
 if [[ -z "$UNCOVERED" ]]; then
   echo "OK   every build-affecting path has a bump case"
@@ -176,8 +187,7 @@ fi
 
 # A real run rewrites manifest and lockfile, and is idempotent afterwards.
 branch_with real-bump Cargo.lock '# real dependency move'
-expect_exit "real run bumps" 0 \
-  "$BUMPER" --repo-root "$FIXTURE" --base-ref Develop
+expect_exit "real run bumps" 0 bump
 expect_file_contains "manifest patched to 0.1.11" \
   "$FIXTURE/backpropagation/Cargo.toml" 'version = "0.1.11"'
 expect_file_contains "lockfile patched to 0.1.11" \
@@ -185,8 +195,7 @@ expect_file_contains "lockfile patched to 0.1.11" \
 
 git add -A
 git commit -q -m "chore: auto-increment versions for changed projects"
-expect_exit "re-run after a bump is a no-op" 1 \
-  "$BUMPER" --repo-root "$FIXTURE" --base-ref Develop --check
+expect_exit "re-run after a bump is a no-op" 1 bump --check
 
 echo
 echo "Passed: $PASSED  Failed: $FAILED"

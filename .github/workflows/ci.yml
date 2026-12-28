@@ -213,7 +213,7 @@ jobs:
       - name: Validate the auto version bump covers every build-affecting path
         run: |
           set -euo pipefail
-          ./scripts/test-bump-backpropagation-version.sh
+          ./scripts/test-build-affecting-paths.sh
           ./scripts/test-check-version-increment-workflow.sh
           ./scripts/check-version-increment-workflow.sh
 

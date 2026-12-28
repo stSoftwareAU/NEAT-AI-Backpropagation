@@ -85,7 +85,7 @@ permissions:
 jobs:
   bump:
     steps:
-      - run: ./scripts/bump-backpropagation-version.sh
+      - run: ./scripts/auto-version.sh
       - uses: ./.github/actions/push-branch-changes
         with:
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}

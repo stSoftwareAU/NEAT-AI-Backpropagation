@@ -70,82 +70,86 @@ fail() {
 # never by the action's own prose about what it does.
 body() { grep -vE '^[[:space:]]*#' "$ACTION"; }
 
-if body | grep -qE '^[[:space:]]*using:[[:space:]]*composite'; then
+# Search that view. Not `grep -q`: it stops at the first match, and under
+# pipefail the writer it cuts off then fails the whole search.
+has() { body | grep "$@" >/dev/null; }
+
+if has -E '^[[:space:]]*using:[[:space:]]*composite'; then
   ok "declares a composite action"
 else
   fail "not a composite action ('using: composite' missing) — the workflows cannot call it"
 fi
 
-if body | grep -qE 'uses:[[:space:]]*actions/create-github-app-token@[0-9a-f]{40}([[:space:]]|$)'; then
+if has -E 'uses:[[:space:]]*actions/create-github-app-token@[0-9a-f]{40}([[:space:]]|$)'; then
   ok "mints the push token with a SHA-pinned create-github-app-token"
 else
   fail "no SHA-pinned 'actions/create-github-app-token' step — the repo-scoped App token is not minted here"
 fi
 
-if body | grep -qE '^[[:space:]]*permission-contents:[[:space:]]*write'; then
+if has -E '^[[:space:]]*permission-contents:[[:space:]]*write'; then
   ok "the minted token is scoped to contents: write"
 else
   fail "no 'permission-contents: write' — the minted token cannot push, or is over-scoped"
 fi
 
-if body | grep -qE 'steps\.push-token\.outputs\.token[[:space:]]*\|\|[[:space:]]*inputs\.fallback-token'; then
+if has -E 'steps\.push-token\.outputs\.token[[:space:]]*\|\|[[:space:]]*inputs\.fallback-token'; then
   ok "falls back from the App token to the caller's fallback-token"
 else
   fail "no 'steps.push-token.outputs.token || inputs.fallback-token' fallback — a repo with no App configured could not push"
 fi
 
 # shellcheck disable=SC2016  # the pattern is literal: $GH_PAT must not expand
-if body | grep -qE '\-z[[:space:]]+"\$GH_PAT"'; then
+if has -E '\-z[[:space:]]+"\$GH_PAT"'; then
   ok "an absent push credential fails loudly"
 else
   fail "no empty-credential guard — a missing token would reach 'git push' as an anonymous push"
 fi
 
-if body | grep -qF 'core.hooksPath=/dev/null'; then
+if has -F 'core.hooksPath=/dev/null'; then
   ok "repository hooks are disabled for the bot commit"
 else
   fail "no 'core.hooksPath=/dev/null' — a repository hook would run against the bot commit"
 fi
 
-if body | grep -qF 'github-actions[bot]'; then
+if has -F 'github-actions[bot]'; then
   ok "commits under the github-actions[bot] identity"
 else
   fail "no github-actions[bot] commit identity"
 fi
 
-if body | grep -qE 'ls-remote[^|]*--exit-code' && body | grep -qE 'ls-remote[^|]*--heads'; then
+if has -E 'ls-remote[^|]*--exit-code' && has -E 'ls-remote[^|]*--heads'; then
   ok "skips the push when the head branch has been deleted"
 else
   fail "no 'git ls-remote --exit-code --heads' guard — a push onto a deleted branch would fail the job"
 fi
 
-if body | grep -qE '(^|[[:space:]])rebase([[:space:]]+--[a-z-]+)*[[:space:]]+FETCH_HEAD([^A-Za-z0-9_]|$)'; then
+if has -E '(^|[[:space:]])rebase([[:space:]]+--[a-z-]+)*[[:space:]]+FETCH_HEAD([^A-Za-z0-9_]|$)'; then
   ok "rebases onto the head branch before pushing"
 else
   fail "no 'rebase FETCH_HEAD' — a branch that moved while the job ran would be rejected as non-fast-forward"
 fi
 
-if body | grep -qF 'AUTHORIZATION: basic'; then
+if has -F 'AUTHORIZATION: basic'; then
   ok "pushes with the basic-auth AUTHORIZATION header"
 else
   fail "no 'AUTHORIZATION: basic' push header — the credential never reaches git"
 fi
 
 # shellcheck disable=SC2016  # the pattern is literal: the variable must not expand
-if body | grep -qF 'echo "::add-mask::${AUTH_B64}"' && body | grep -qF 'basic ${AUTH_B64}"'; then
+if has -F 'echo "::add-mask::${AUTH_B64}"' && has -F 'basic ${AUTH_B64}"'; then
   ok "masks the base64 credential"
 else
   fail "the base64 credential is not masked — GitHub masks the token itself, not this form (issue #252)"
 fi
 
 # shellcheck disable=SC2016  # the pattern is literal: $PR_HEAD_REF must not expand
-if body | grep -qF 'push origin "HEAD:$PR_HEAD_REF"'; then
+if has -F 'push origin "HEAD:$PR_HEAD_REF"'; then
   ok "pushes HEAD onto the caller's head branch"
 else
   fail "no 'push origin \"HEAD:\$PR_HEAD_REF\"' — the fix would never reach the pull request"
 fi
 
-if body | grep -qE 'set[[:space:]]+-euo[[:space:]]+pipefail'; then
+if has -E 'set[[:space:]]+-euo[[:space:]]+pipefail'; then
   ok "strict bash (set -euo pipefail) present"
 else
   fail "no 'set -euo pipefail' in the run: block — failures may be swallowed"
@@ -178,10 +182,10 @@ INLINE_MINTS=()
 DELEGATING=()
 shopt -s nullglob
 for workflow in "$WORKFLOWS_DIR"/*.yml "$WORKFLOWS_DIR"/*.yaml; do
-  if grep -vE '^[[:space:]]*#' "$workflow" | grep -qE 'uses:[[:space:]]*actions/create-github-app-token@'; then
+  if grep -vE '^[[:space:]]*#' "$workflow" | grep -E 'uses:[[:space:]]*actions/create-github-app-token@' >/dev/null; then
     INLINE_MINTS+=("$(basename "$workflow")")
   fi
-  if grep -vE '^[[:space:]]*#' "$workflow" | grep -qE 'uses:[[:space:]]*\./\.github/actions/push-branch-changes'; then
+  if grep -vE '^[[:space:]]*#' "$workflow" | grep -E 'uses:[[:space:]]*\./\.github/actions/push-branch-changes' >/dev/null; then
     DELEGATING+=("$(basename "$workflow")")
   fi
 done

@@ -177,7 +177,9 @@ Bumping locally keeps the version correct and avoids an extra bot commit.
 
 The build-affecting set is declared once, in
 [`scripts/build-affecting-paths.sh`](./scripts/build-affecting-paths.sh), and
-is shared by the bump script and the workflow validator:
+is shared by the bump workflow and its validator. The bump itself is
+[`scripts/auto-version.sh`](./scripts/auto-version.sh), a byte-for-byte copy of
+NEAT-AI-core's:
 
 | Path | Why it changes the artefact |
 | --- | --- |
@@ -197,7 +199,7 @@ starts the job, so remotes would keep a stale library.
 **Never ship a crate version behind `origin/Develop`.** A merge conflict that
 silently takes Develop's older `version` used to look like “already bumped”
 and skip the bot — remotes would then rebuild an older `trainDir` / FFI
-binary. `scripts/check-crate-version-no-downgrade.sh` (and the bump script)
+binary. `scripts/check-crate-version-no-downgrade.sh` (and `auto-version.sh`)
 refuse that with `sort -V`; `quality.sh` runs the gate on every PR.
 
 Docs-only or CI-config-only changes do not need a bump. Record notable changes

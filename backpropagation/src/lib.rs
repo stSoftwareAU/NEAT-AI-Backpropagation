@@ -51,9 +51,9 @@ pub use mse::{
     compute_mse_until,
 };
 pub use propagate_layout::{
-    AccumulateReport, Accumulation, NeuronTraceStats, PropagateLayout,
-    accumulate_creature_learning, accumulate_creature_learning_report,
-    accumulate_creature_learning_selected, accumulate_creature_learning_until, weighted_expected,
+    AccumulateReport, Accumulation, NeuronTraceStats, accumulate_creature_learning,
+    accumulate_creature_learning_report, accumulate_creature_learning_selected,
+    accumulate_creature_learning_until, weighted_expected,
 };
 pub use sampling::{
     FileSample, RecordCursor, RecordSample, RecordSelection, plan_record_sample,

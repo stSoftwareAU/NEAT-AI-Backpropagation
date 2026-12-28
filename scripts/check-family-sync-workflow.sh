@@ -105,7 +105,7 @@ fi
 
 # The invocation, not the fetch: the canonical URL also ends in the script's
 # name, so the pattern requires the `./scripts/...` form a run: step uses.
-if grep -vE '^[[:space:]]*#' "$WORKFLOW" | grep -qE '\./scripts/family-pins\.sh'; then
+if grep -vE '^[[:space:]]*#' "$WORKFLOW" | grep -E '\./scripts/family-pins\.sh' >/dev/null; then
   ok "runs scripts/family-pins.sh, so the neat-core pin moves on every PR"
 else
   fail "no './scripts/family-pins.sh' run — the neat-core pin would never move (issue #153)"
@@ -129,7 +129,7 @@ joined_lines() {
 
 # Staged either by an inline `git add`, or by the `paths:` input of the shared
 # push action the workflow delegates to (issue #164).
-if joined_lines "$WORKFLOW" | grep -qE '(^|[[:space:]])(add|paths:)([[:space:]]|$)[^#]*Cargo\.lock'; then
+if joined_lines "$WORKFLOW" | grep -E '(^|[[:space:]])(add|paths:)([[:space:]]|$)[^#]*Cargo\.lock' >/dev/null; then
   ok "commit stages Cargo.lock, so a moved pin is committed"
 else
   fail "the commit does not stage Cargo.lock — a moved pin would be left in the runner's working tree (issue #153)"
@@ -146,7 +146,7 @@ fi
 # Delegating the push to the shared composite action satisfies it too — that
 # action rebases, and check-push-branch-changes-action.sh is what holds it to
 # that (issue #164).
-if grep -vE '^[[:space:]]*#' "$WORKFLOW" | grep -qE '(^|[[:space:]])rebase([[:space:]]|$)'; then
+if grep -vE '^[[:space:]]*#' "$WORKFLOW" | grep -E '(^|[[:space:]])rebase([[:space:]]|$)' >/dev/null; then
   ok "rebases before pushing"
 elif grep -vE '^[[:space:]]*#' "$WORKFLOW" |
   grep -qE 'uses:[[:space:]]*\./\.github/actions/push-branch-changes'; then
