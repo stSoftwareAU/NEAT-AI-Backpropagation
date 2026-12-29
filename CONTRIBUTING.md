@@ -47,7 +47,7 @@ parent/
 
 This mirrors CI: shellcheck, actionlint, the auto-format workflow validator, the
 version-increment workflow validator, the CodeQL workflow validator, the
-Gitleaks workflow validator, the Semgrep workflow validator, the
+validator of the Gitleaks and Semgrep workflows, the
 Markdown Lint workflow validator, the Renovate config validator, the
 branch-protection policy checker, codespell,
 cargo-deny, fmt `--check`, clippy with warnings denied, tests, and rustdoc.
@@ -97,12 +97,12 @@ Code scanning runs in GitHub Actions, not locally — see
 Every pull request diff is scanned for committed secrets — see
 [Secrets detection](./README.md#secrets-detection). Changing
 [`.github/workflows/gitleaks.yml`](./.github/workflows/gitleaks.yml) must keep
-`./scripts/check-gitleaks-workflow.sh` green.
+`./scripts/check-core-scan-workflow.sh gitleaks` green.
 
 Every pull request is also scanned by Semgrep — see
 [Static analysis](./README.md#static-analysis-semgrep). Changing
 [`.github/workflows/semgrep.yml`](./.github/workflows/semgrep.yml) must keep
-`./scripts/check-semgrep-workflow.sh` green.
+`./scripts/check-core-scan-workflow.sh semgrep` green.
 
 Every pull request's Markdown is linted against
 [`.markdownlint-cli2.yaml`](./.markdownlint-cli2.yaml) — see

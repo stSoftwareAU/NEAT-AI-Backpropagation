@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **The secret scan now runs NEAT-AI-core's shared scan (NEAT-AI-core#1116).**
+  The whole family runs one gitleaks version, 8.30.1, and later versions arrive
+  as Dependabot bumps of the action. Every pull request gets the same free scan,
+  where those from Dependabot used to get a different one. A scan that cannot
+  see the pull request's commits fails.
 - **The Semgrep check now runs NEAT-AI-core's shared scan (NEAT-AI-core#1106).**
   Semgrep moves from 1.173.0 to the family's 1.175.0, and the scan covers the
   whole repository. Later versions arrive as Dependabot bumps of the action.

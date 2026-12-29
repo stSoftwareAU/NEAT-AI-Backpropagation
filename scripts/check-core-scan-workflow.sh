@@ -1,41 +1,48 @@
 #!/usr/bin/env bash
-# Validate the Semgrep SAST scanning workflow (Issue #43).
+# Validate the workflow that runs one of NEAT-AI-core's shared scans: `gitleaks`
+# for committed secrets (Issue #42) or `semgrep` for static analysis (Issue #43).
 #
-# CodeQL reads this crate's Rust with GitHub's own query packs; Semgrep reads
-# the same tree with a second, independently maintained rule set, including the
-# shell and workflow YAML CodeQL's Rust analysis never looks at. A SAST job is
-# only worth having if a finding actually blocks the merge, so the workflow
-# must:
+# A scan is only worth having if a finding actually blocks the merge, so the
+# workflow must:
 #   1. Run on `pull_request` events covering the default branch (`Develop`),
 #      so a finding is raised before the code reaches a branch anyone pulls.
-#   2. Scan through NEAT-AI-core's shared Semgrep action at a 40-character
-#      commit SHA (NEAT-AI-core#1106). The Semgrep version and digest, the rule
-#      set and failing on a crashed scan live there, so core checks them.
+#   2. Scan through NEAT-AI-core's shared action at a 40-character commit SHA
+#      (NEAT-AI-core#1106, NEAT-AI-core#1116). The scanner's version and digest,
+#      what it scans and failing on a scan that could not run live there, so
+#      core checks them.
 #   3. Keep the verdict blocking: no `continue-on-error: true`.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-WORKFLOW="${1:-$REPO_ROOT/.github/workflows/semgrep.yml}"
 EXIT_CODE=0
 
 usage() {
-  cat <<'EOF'
-Usage: check-semgrep-workflow.sh [WORKFLOW_PATH]
+  cat <<'USAGE'
+Usage: check-core-scan-workflow.sh gitleaks|semgrep [WORKFLOW_PATH]
 
 Exits 0 when the workflow satisfies every rule listed in the script header,
 1 when a rule is broken, and 2 when the workflow cannot be read.
-EOF
+USAGE
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  usage
-  exit 0
-fi
+SCAN="${1:-}"
+case "$SCAN" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  gitleaks | semgrep) ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+WORKFLOW="${2:-$REPO_ROOT/.github/workflows/$SCAN.yml}"
 
 if [[ ! -f "$WORKFLOW" ]]; then
-  echo "FAIL: Semgrep workflow not found: $WORKFLOW" >&2
-  echo "      Pull requests get no SAST scan — commit .github/workflows/semgrep.yml" >&2
+  echo "FAIL: $SCAN workflow not found: $WORKFLOW" >&2
+  echo "      Pull requests go unscanned — commit .github/workflows/$SCAN.yml" >&2
   exit 2
 fi
 
@@ -61,7 +68,7 @@ fi
 
 # 2. The shared action, at a commit SHA. Any SHA passes, so a Dependabot bump
 #    of the pin needs no change here.
-ACTION='stSoftwareAU/NEAT-AI-core/.github/actions/semgrep'
+ACTION="stSoftwareAU/NEAT-AI-core/.github/actions/$SCAN"
 if grep -qE "^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*${ACTION//./\\.}@[0-9a-f]{40}([[:space:]]+#.*)?[[:space:]]*\$" "$WORKFLOW"; then
   ok "the scan runs through $ACTION at a commit SHA"
 else

@@ -5,7 +5,7 @@
 # runs without SEMGREP_APP_TOKEN and how a crashed scan fails the job are
 # explained there. A new Semgrep version arrives as a bump of the pin below.
 #
-# scripts/check-semgrep-workflow.sh holds this workflow to that action.
+# scripts/check-core-scan-workflow.sh holds this workflow to that action.
 name: Semgrep
 
 on:
