@@ -214,17 +214,12 @@ jobs:
           ./scripts/test-check-version-increment-workflow.sh
           ./scripts/check-version-increment-workflow.sh
 
-      - name: Validate Gitleaks secrets-detection workflow
+      - name: Validate the workflows that run core's shared scans
         run: |
           set -euo pipefail
-          ./scripts/test-check-gitleaks-workflow.sh
-          ./scripts/check-gitleaks-workflow.sh
-
-      - name: Validate Semgrep SAST scanning workflow
-        run: |
-          set -euo pipefail
-          ./scripts/test-check-semgrep-workflow.sh
-          ./scripts/check-semgrep-workflow.sh
+          ./scripts/test-check-core-scan-workflow.sh
+          ./scripts/check-core-scan-workflow.sh gitleaks
+          ./scripts/check-core-scan-workflow.sh semgrep
 
       - name: Validate Markdown Lint workflow
         run: |

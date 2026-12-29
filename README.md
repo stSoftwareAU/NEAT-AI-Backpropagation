@@ -1310,29 +1310,23 @@ undone by a revert — it has to be rotated — so
 [`gitleaks.yml`](./.github/workflows/gitleaks.yml) scans the pull request diff
 before it reaches `Develop`.
 
-`gitleaks-action@v2` needs an organisation licence (`GITLEAKS_LICENSE`), and
-bot-authored pull requests (Renovate, Dependabot) receive no Actions secrets —
-the action then exits with a licence error. The workflow branches on whether
-the licence is present and falls back to the free, open-source `gitleaks` CLI,
-installed from a version-pinned release whose SHA-256 is verified in the job.
-Without that fallback a bot PR would report green while scanning nothing.
+The scan is NEAT-AI-core's shared action, pinned to a core commit SHA
+(NEAT-AI-core#1116). The one gitleaks version the family runs lives there, and so
+does failing the job when the scan cannot see the pull request's commits. It is
+the free, open-source program and needs no licence or secret, so a pull request
+from Renovate or Dependabot is scanned the same way.
 
 ```mermaid
 flowchart LR
-    A[PR to Develop] --> B["checkout<br/>fetch-depth: 0"]
-    B --> C{GITLEAKS_LICENSE set?}
-    C -- yes --> D["gitleaks-action@v2<br/>(licensed)"]
-    C -- no --> E["gitleaks CLI<br/>pinned + checksum verified"]
-    D --> F["leak found → job fails"]
-    E --> F
+    A[PR to Develop] --> B["NEAT-AI-core's gitleaks action<br/>pinned by commit SHA"]
+    B --> D["leak found → job fails"]
+    B --> E["scan could not run → job fails"]
 ```
 
-`scripts/check-gitleaks-workflow.sh` gates that policy in `quality.sh` and CI:
-it fails if the workflow is missing, does not run on pull requests to
-`Develop`, never invokes a scan, neuters the verdict (`|| true`,
-`continue-on-error: true`, `--exit-code 0`), drops the licence-less fallback,
-checks out a shallow clone the commit range cannot resolve against, or pulls
-either the action or the CLI from an unpinned or unverified source.
+`scripts/check-core-scan-workflow.sh gitleaks` gates that policy in `quality.sh`
+and CI: it fails if the workflow is missing, does not run on pull requests to
+`Develop`, does not call core's action at a commit SHA, or neuters the verdict
+with `continue-on-error: true`.
 
 ## Static analysis (Semgrep)
 
@@ -1360,8 +1354,8 @@ flowchart LR
     B --> E["semgrep error → job fails"]
 ```
 
-`scripts/check-semgrep-workflow.sh` gates that policy in `quality.sh` and CI:
-it fails if the workflow is missing, does not run on pull requests to
+`scripts/check-core-scan-workflow.sh semgrep` gates that policy in `quality.sh`
+and CI: it fails if the workflow is missing, does not run on pull requests to
 `Develop`, does not call the shared action at a commit SHA, or neuters the
 verdict with `continue-on-error: true`.
 

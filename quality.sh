@@ -88,13 +88,10 @@ echo "Validating CodeQL code-scanning workflow..."
 ./scripts/test-check-codeql-workflow.sh
 ./scripts/check-codeql-workflow.sh
 
-echo "Validating Gitleaks secrets-detection workflow..."
-./scripts/test-check-gitleaks-workflow.sh
-./scripts/check-gitleaks-workflow.sh
-
-echo "Validating Semgrep SAST scanning workflow..."
-./scripts/test-check-semgrep-workflow.sh
-./scripts/check-semgrep-workflow.sh
+echo "Validating the workflows that run core's shared scans..."
+./scripts/test-check-core-scan-workflow.sh
+./scripts/check-core-scan-workflow.sh gitleaks
+./scripts/check-core-scan-workflow.sh semgrep
 
 echo "Validating Markdown Lint workflow..."
 ./scripts/test-check-markdown-lint-workflow.sh
