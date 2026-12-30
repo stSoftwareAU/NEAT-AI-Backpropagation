@@ -568,6 +568,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **NEAT-AI-core is now 0.50.24, up from 0.50.14.** It is the version that the
+  other engines take, so that NEAT-AI's library can hold this trainer and them
+  with one copy of the core (stSoftwareAU/NEAT-AI#4502). Core now refuses a
+  creature with a connection that leads to an input.
 - `neat-core` v0.50.0 corrects the `Mish` slope, so **training results change
   for creatures with `Mish` neurons**: the old slope was about five times too
   small at an input of 5 and held at 0 where the curve falls. Bayes by Backprop
