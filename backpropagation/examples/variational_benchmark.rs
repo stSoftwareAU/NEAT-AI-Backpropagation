@@ -607,7 +607,7 @@ fn parse_run(value: &Value, seed: u64, arm: &str) -> Result<Run, String> {
 
 fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     let (sum, n) = values.fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
-    (n > 0).then(|| sum / n as f64)
+    (n > 0).then_some(sum / n as f64)
 }
 
 fn summarise(arm: &'static str, runs: Vec<Run>, ordinary_mean_ms: f64) -> ArmSummary {
