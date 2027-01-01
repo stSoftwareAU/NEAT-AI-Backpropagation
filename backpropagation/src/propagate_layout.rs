@@ -14,7 +14,7 @@ use neat_core::{
     CompiledNetwork, CreatureExport, PropagateOutcome, StandardOutcome, TrainingDataConfig,
     TrainingRecord,
 };
-use rand::Rng;
+use rand::{Rng, RngExt};
 use std::path::Path;
 
 /// Per-neuron trace state gathered while accumulating (issue #78).

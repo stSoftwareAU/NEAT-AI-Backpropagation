@@ -40,7 +40,7 @@ use clap::Parser;
 use neat_core::score::{calculate_score, complexity_penalty, compute_score_components};
 use neat_core::{compile_creature, parse_creature_json};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

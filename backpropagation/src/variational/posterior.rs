@@ -17,7 +17,7 @@
 //! The prior is `N(m_i, s_p²)`, centred on the incumbent's weight at the start
 //! of the run, so the KL measures departure from the parent.
 
-use rand::Rng;
+use rand::{Rng, RngExt};
 
 /// Smallest posterior standard deviation.
 pub(crate) const MIN_SCALE: f64 = 1e-12;
