@@ -68,6 +68,8 @@ Always update to the latest commit on `Develop` to receive security fixes.
 | ---- | ----- | ------ |
 | CodeQL (`security-and-quality`) | [`.github/workflows/codeql.yml`](./.github/workflows/codeql.yml) — PRs, pushes to `Develop`, weekly cron | this repository's own Rust |
 | `rustsec/audit-check`, `cargo-deny` | [`.github/workflows/security.yml`](./.github/workflows/security.yml), `quality.sh` | advisories and licences in dependencies |
+| Advisory tracking issues | [`.github/workflows/cargo-advisory-tracking.yml`](./.github/workflows/cargo-advisory-tracking.yml) — weekly cron | one open issue per advisory and crate in `Cargo.lock`, closed once the advisory no longer applies |
+| Ubuntu package fixes | [`.github/scripts/ensure-ubuntu-security-floors.sh`](./.github/scripts/ensure-ubuntu-security-floors.sh) — first in each job that holds a write token | known holes in the runner's own packages; copied unchanged from stSoftwareAU/VibeCoder |
 | `actions/dependency-review-action` | [`.github/workflows/security.yml`](./.github/workflows/security.yml) — every pull request | the crates a PR adds or upgrades, summarised as a PR comment |
 | Renovate (`osvVulnerabilityAlerts`) | [`renovate.json`](./renovate.json) | advisory-driven crate bumps, no PR needed to trigger |
 

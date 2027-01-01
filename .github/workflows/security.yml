@@ -24,6 +24,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
+
       - name: Set up the Rust workspace (pinned toolchain)
         uses: ./.github/actions/setup-rust-workspace
 
