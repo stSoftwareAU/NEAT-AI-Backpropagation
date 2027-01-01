@@ -9,6 +9,12 @@ import unittest
 
 REPO = Path(__file__).resolve().parents[1]
 
+# The gate runs the repository's own checks; here each one only has to pass.
+STUBS = {
+    ".sh": "#!/usr/bin/env bash\nexit 0\n",
+    ".py": "#!/usr/bin/env python3\n",
+}
+
 
 class CargoCleanup(unittest.TestCase):
     def run_gate(self, failure=False, shared=False):
@@ -23,10 +29,13 @@ class CargoCleanup(unittest.TestCase):
             for directory in ("scripts", "quality"):
                 if not (REPO / directory).exists():
                     continue
-                for original in (REPO / directory).rglob("*.sh"):
+                for original in (REPO / directory).rglob("*"):
+                    stub = STUBS.get(original.suffix)
+                    if stub is None:
+                        continue
                     target = checkout / original.relative_to(REPO)
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text("#!/usr/bin/env bash\nexit 0\n")
+                    target.write_text(stub)
                     target.chmod(0o755)
             (checkout / "scripts/test_cargo_cleanup.py").write_text("# fixture test gate\n")
             helper = REPO / "scripts/cargo-build-cleanup.sh"
@@ -58,7 +67,8 @@ esac
             keep = checkout / "target/keep"
             keep.parent.mkdir()
             keep.write_text("existing operator output")
-            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}",
+            # The gate reads ~/.cargo/env, which can put the real cargo first.
+            env = dict(os.environ, HOME=str(root), PATH=f"{tools}:{os.environ['PATH']}",
                        FIXTURE_ROOT=str(root), COMPILE_STATUS="27" if failure else "0")
             env.pop("CARGO_TARGET_DIR", None)
             env.pop("CARGO_BUILD_TARGET_DIR", None)
