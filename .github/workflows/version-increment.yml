@@ -125,7 +125,7 @@ jobs:
       # push credential has one home across the whole family
       # (NEAT-AI-core#1105).
       - name: Commit and push version bump
-        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@abb24d372963153100ef53f6a59fb526aba66614  # v0.51.10
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: auto-increment versions for changed projects"
