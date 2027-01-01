@@ -1189,34 +1189,42 @@ how a new win is measured.
 
 ## Dependency updates
 
-External crates.io dependencies are bumped by Renovate
-([`renovate.json`](./renovate.json)) under a **24-hour quarantine**
-(`minimumReleaseAge`), so a freshly-hijacked release cannot be merged on
-publish day. Internal `stSoftwareAU/*` dependencies carry no embargo, and
-`neat-core` is disabled outright — it is a release-tag pin that
+Dependabot ([`.github/dependabot.yml`](./.github/dependabot.yml)) raises the
+updates of everything this repository pins from outside: crates.io
+dependencies, GitHub Actions and the hash-pinned codespell. Each new release
+waits **seven days** (`cooldown`) first, so a freshly-hijacked one is not
+proposed while it is still being caught upstream. Two things skip the wait:
+
+- **Security updates**, which Dependabot raises as soon as the advisory lands.
+- **stSoftwareAU's own actions**, because a new release is how a fix reaches
+  this repository.
+
+`neat-core` is ignored outright. It is a release-tag pin that
 [`scripts/family-pins.sh`](./scripts/family-pins.sh) moves on every PR
 (issue #153).
 
 ```mermaid
 flowchart LR
-    A[crates.io release] --> B{"published ≥ 24h ago?"}
-    B -- no --> C[held by Renovate]
+    A[external release] --> B{"published ≥ 7 days ago?"}
+    B -- no --> C[held by Dependabot]
     C --> B
-    B -- yes --> D[Renovate PR]
-    E[stSoftwareAU release] --> D
+    B -- yes --> D[Dependabot PR]
+    S[security advisory] --> D
+    E[stSoftwareAU action release] --> D
     F[neat-core release tag] --> G[family-sync<br/>family-pins.sh]
     D --> H["ci.yml — cargo-deny, clippy, tests"]
     G --> H
     H --> I[merge]
 ```
 
-`scripts/check-renovate-config.sh` gates that policy in `quality.sh` and CI:
-it fails if the quarantine is missing, shorter than 24 hours, unparsable,
-shortened for an external crate, or if the `cargo` manager is switched off.
+`scripts/check-dependabot-config.py` gates that policy in `quality.sh` and CI:
+it fails if crates, actions or codespell stop being updated, if an external
+release could skip or shorten the wait, if our own actions are held back, or if
+Dependabot is left to move `neat-core`.
 
 ## Lockfile integrity
 
-Renovate's quarantine governs which *versions* arrive; it says nothing about
+Dependabot's wait governs which *versions* arrive; it says nothing about
 whether `Cargo.lock` still describes what crates.io published. Nothing reports
 that divergence. `cargo` does not compile a substituted entry — it re-resolves
 against the crate's real manifest and silently rewrites the lockfile back, and
@@ -1314,7 +1322,7 @@ The scan is NEAT-AI-core's shared action, pinned to a core commit SHA
 (NEAT-AI-core#1116). The one gitleaks version the family runs lives there, and so
 does failing the job when the scan cannot see the pull request's commits. It is
 the free, open-source program and needs no licence or secret, so a pull request
-from Renovate or Dependabot is scanned the same way.
+from Dependabot is scanned the same way.
 
 ```mermaid
 flowchart LR
@@ -1338,14 +1346,6 @@ CodeQL analysis, also reads its shell scripts and workflow YAML. The scan is
 NEAT-AI-core's shared action, pinned to a core commit SHA (NEAT-AI-core#1106).
 The one Semgrep version the family runs lives there, and so does failing the job
 when Semgrep itself crashes.
-
-One `p/default` rule is excluded, named and justified in the workflow:
-`renovate-missing-minimum-release-age` demands a ≥ 7-day embargo on every
-`packageRules` entry, which contradicts the deliberate 24-hour quarantine (and
-no embargo for internal `stSoftwareAU` code) committed in
-[`renovate.json`](./renovate.json) — see
-[Dependency updates](#dependency-updates). JSON has no comment syntax, so an
-inline `nosemgrep` is not available.
 
 ```mermaid
 flowchart LR
@@ -1395,8 +1395,7 @@ directly, so install it first (`brew install actionlint`, or see the
 
 **Dependabot alerts and security updates** are a repository *setting*, not a
 committed file, so they cannot be enabled from the checkout — see
-[SECURITY.md](./SECURITY.md#automated-scanning). Renovate's
-`osvVulnerabilityAlerts` already raises an advisory-driven PR without them.
+[SECURITY.md](./SECURITY.md#automated-scanning).
 
 ## Markdown linting
 

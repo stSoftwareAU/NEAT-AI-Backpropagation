@@ -1,34 +1,61 @@
-# Dependabot keeps the family's shared Markdown lint and Semgrep scan current
-# (NEAT-AI-core#1081, NEAT-AI-core#1106).
+# Dependabot raises every external update in this repository: crates, GitHub
+# Actions and the hash-pinned CI tools. A security update comes as soon as its
+# advisory does, and every other external release waits out the `cooldown`.
 #
-# `.github/workflows/markdown-lint.yml` and `semgrep.yml` call NEAT-AI-core's
-# actions pinned to a core commit SHA, with the core release that SHA is in a
-# trailing comment. The `github-actions` updater rewrites both when core
-# publishes a newer release, so this repository's checks follow core instead
-# of drifting until someone edits the SHA by hand.
-#
-# Only NEAT-AI-core is allowed here: the other actions keep their existing
-# pins, and this file adds no other update stream.
+# `scripts/check-dependabot-config.py` holds this file to that policy; README.md
+# → "Dependency updates" explains it.
 version: 2
 
 updates:
-  - package-ecosystem: "github-actions"
-    # `/` is where the updater looks for `.github/workflows/`.
+  - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "06:00"
       timezone: "Etc/UTC"
-    allow:
-      - dependency-name: "stSoftwareAU/NEAT-AI-core*"
+    # `scripts/family-pins.sh` moves this release-tag pin on every pull request
+    # (Issue #153); a second mover would race it.
+    ignore:
+      - dependency-name: "neat-core"
+    cooldown:
+      default-days: 7
+
+  # NEAT-AI-core's shared actions included (NEAT-AI-core#1081, #1106). Each pin
+  # is a commit SHA, and a comment after it that ends in the exact release
+  # (`# v5.0.1`, not `# v5`) moves with it.
+  - package-ecosystem: "github-actions"
+    # `/` is where the updater looks for `.github/workflows/`. It does not read
+    # `.github/actions/`, whose one external pin, `dtolnay/rust-toolchain`, is
+    # frozen at a commit that no branch or tag holds.
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
     # stSoftwareAU modules have no cooldown: a new release is how a fix reaches
-    # this repository (Issue #261). Semgrep's `dependabot-missing-cooldown` rule
-    # needs the block and its seven days, which bind only an external action,
-    # should one ever be allowed above. The pattern is case-sensitive.
+    # this repository (Issue #261). The pattern is case-sensitive.
     cooldown:
       default-days: 7
       exclude:
         - "stSoftwareAU/*"
+    # `init` and `analyze` must run the same version.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
+    commit-message:
+      prefix: "ci"
+
+  - package-ecosystem: "pip"
+    directory: "/.github/requirements"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "Etc/UTC"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
