@@ -71,22 +71,24 @@ Always update to the latest commit on `Develop` to receive security fixes.
 | Advisory tracking issues | [`.github/workflows/cargo-advisory-tracking.yml`](./.github/workflows/cargo-advisory-tracking.yml) — weekly cron | one open issue per advisory and crate in `Cargo.lock`, closed once the advisory no longer applies |
 | Ubuntu package fixes | [`.github/scripts/ensure-ubuntu-security-floors.sh`](./.github/scripts/ensure-ubuntu-security-floors.sh) — first in each job that holds a write token | known holes in the runner's own packages; copied unchanged from stSoftwareAU/VibeCoder |
 | `actions/dependency-review-action` | [`.github/workflows/security.yml`](./.github/workflows/security.yml) — every pull request | the crates a PR adds or upgrades, summarised as a PR comment |
-| Renovate (`osvVulnerabilityAlerts`) | [`renovate.json`](./renovate.json) | advisory-driven crate bumps, no PR needed to trigger |
+| Dependabot security updates | repository setting, scoped by [`.github/dependabot.yml`](./.github/dependabot.yml) | advisory-driven crate, action and codespell bumps, no PR needed to trigger |
 
 Dependabot alerts and Dependabot security updates are repository settings
-rather than committed files. A repository administrator enables them under
+rather than committed files. A repository administrator keeps them enabled under
 **Settings → Advanced Security**; nothing in the checkout can turn them on.
-Once enabled they complement the gates above by raising a PR the moment an
-advisory lands.
 
 ### Emergency bypass of the quarantine window
 
-[`renovate.json`](./renovate.json) holds every external bump for
-`minimumReleaseAge: "24 hours"`, so a malicious or broken release has a day to
-be caught upstream before this repository pulls it in. That default is the
-wrong one exactly once: when an advisory lands against a version this
-repository already ships, the fix is published upstream, and waiting out the
-window leaves the exploitable version in `Cargo.lock` for another day.
+[`.github/dependabot.yml`](./.github/dependabot.yml) holds every new external
+release for seven days (`cooldown`), so a malicious or broken one can be caught
+upstream before this repository pulls it in. Dependabot's security updates skip
+that wait, so an advisory in GitHub's database gets its PR at once and needs
+nothing below.
+
+The wait is the wrong default only when a fix is published upstream and no such
+PR arrives: the advisory is not in GitHub's database yet, or the setting above
+is off. Waiting would leave the exploitable version in `Cargo.lock` for another
+week.
 
 The fast lane, so it is not improvised under pressure:
 
@@ -95,19 +97,12 @@ The fast lane, so it is not improvised under pressure:
    advisory is being actively exploited, or is severe enough, to justify
    skipping the wait. Record that decision in the pull request — the
    advisory identifier (GHSA/RUSTSEC/CVE) and why it cannot wait.
-2. **How to raise the bump.** Renovate honours the window when it *creates* a
-   branch, so do not wait for it. Bump the dependency by hand
+2. **How to raise the bump.** Bump the dependency by hand
    (`cargo update -p <crate> --precise <version>`, or edit the pin and run
    `cargo update -p <crate>`) on a branch and open a pull request that cites
    the advisory. A hand-raised bump is subject to the same required checks as
-   any other pull request, so nothing merges unreviewed or untested.
-   Alternatively, scope a `packageRules` entry to the single affected package
-   with `"minimumReleaseAge": null`, merge that, and let Renovate raise the
-   bump immediately.
-3. **Afterwards.** If a `packageRules` carve-out was used, remove it in the
-   same pull request as the bump or the one straight after — a carve-out left
-   behind quietly drops the quarantine for that package for ever. The blanket
-   24-hour default stays untouched for everything else.
+   any other pull request, so nothing merges unreviewed or untested. The
+   `cooldown` itself stays as it is: it never holds a hand-raised bump.
 
 Nothing here bypasses a review or a status check: the quarantine window is the
 only thing waived, and only for the named advisory.

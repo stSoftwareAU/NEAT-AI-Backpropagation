@@ -30,11 +30,3 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: stSoftwareAU/NEAT-AI-core/.github/actions/semgrep@0e4e858a586d05a4b5e397e305eadf887896cf8c  # v0.50.1
-        with:
-          # The rule demands a >= 7-day Renovate embargo on every packageRules
-          # entry. This repository runs a deliberate 24-hour quarantine for
-          # external crates and none for internal stSoftwareAU code (see
-          # renovate.json, gated by check-renovate-config.sh), so the rule
-          # contradicts a committed policy rather than finding a defect, and
-          # JSON has no comment syntax for an inline `nosemgrep`.
-          exclude-rules: package_managers.renovate.renovate-missing-minimum-release-age.renovate-missing-minimum-release-age

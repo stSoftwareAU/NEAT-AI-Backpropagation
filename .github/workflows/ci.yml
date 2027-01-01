@@ -138,7 +138,7 @@ jobs:
             ".github/workflows/semgrep.yml"
             "SECURITY.md"
             "scripts/family-pins.sh"
-            "renovate.json"
+            ".github/dependabot.yml"
           )
           missing_files=()
           for file in "${required_files[@]}"; do
@@ -233,11 +233,11 @@ jobs:
           ./scripts/test-check-cross-repo-defect-record.sh
           ./scripts/check-cross-repo-defect-record.sh
 
-      - name: Validate Renovate dependency-update config
+      - name: Validate Dependabot dependency-update config
         run: |
           set -euo pipefail
-          ./scripts/test-check-renovate-config.sh
-          ./scripts/check-renovate-config.sh
+          ./scripts/test-check-dependabot-config.py
+          ./scripts/check-dependabot-config.py
 
       - name: Validate dependency review is enabled on pull requests
         run: |
@@ -318,7 +318,7 @@ jobs:
 
       - name: Install codespell
         # Hash-pinned (Issue #259): pip refuses any artefact whose SHA-256 does
-        # not match. Renovate moves the pin under its 24-hour wait.
+        # not match. Dependabot moves the pin after its seven-day wait.
         run: pip install --user --require-hashes -r .github/requirements/codespell-requirements.txt
 
       - name: Run codespell preflight

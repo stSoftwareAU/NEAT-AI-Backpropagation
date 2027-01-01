@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Dependabot now raises every external update, in place of Renovate.** Renovate
+  was configured but never opened a pull request here, so outside crates,
+  third-party actions and codespell were not being updated. Each new external
+  release now waits seven days, up from the 24 hours Renovate was set to, and
+  security updates still skip the wait. `scripts/check-dependabot-config.py`
+  replaces `scripts/check-renovate-config.sh`, and Semgrep no longer needs a rule
+  excluded.
 - **Known advisories get a tracking issue, and privileged jobs update the
   runner's packages first (#279, #280, #281).** The weekly
   `cargo-advisory-tracking.yml` keeps one open issue per RustSec advisory and

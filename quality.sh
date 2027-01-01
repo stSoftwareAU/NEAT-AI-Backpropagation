@@ -105,9 +105,9 @@ echo "Validating no public file references a private repository (issue #171)..."
 ./scripts/test-check-no-private-repo-references.sh
 ./scripts/check-no-private-repo-references.sh
 
-echo "Validating Renovate dependency-update config..."
-./scripts/test-check-renovate-config.sh
-./scripts/check-renovate-config.sh
+echo "Validating Dependabot dependency-update config..."
+./scripts/test-check-dependabot-config.py
+./scripts/check-dependabot-config.py
 
 echo "Validating dependency review is enabled on pull requests..."
 ./scripts/test-check-dependency-review.sh

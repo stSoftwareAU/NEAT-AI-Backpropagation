@@ -34,7 +34,7 @@ parent/
 - **cargo-deny** — `cargo install cargo-deny --locked`
 - **codespell** — `pip install --user codespell`
 - **python3** — used by `scripts/check-branch-protection.sh`,
-  `scripts/check-renovate-config.sh`,
+  `scripts/check-dependabot-config.py` (with PyYAML),
   `scripts/run-scorer-guided-experiment.sh`,
   `scripts/run-step-scale-ladder-experiment.sh` and
   `scripts/run-trust-region-experiment.sh`
@@ -48,7 +48,7 @@ parent/
 This mirrors CI: shellcheck, actionlint, the auto-format workflow validator, the
 version-increment workflow validator, the CodeQL workflow validator, the
 validator of the Gitleaks and Semgrep workflows, the
-Markdown Lint workflow validator, the Renovate config validator, the
+Markdown Lint workflow validator, the Dependabot config validator, the
 branch-protection policy checker, codespell,
 cargo-deny, fmt `--check`, clippy with warnings denied, tests, and rustdoc.
 
@@ -132,10 +132,10 @@ checksum or a recorded dependency name disagrees with the published record. It
 needs network access to `index.crates.io`; an unreachable index exits 2 rather
 than passing, because an unverified lockfile must not look like a verified one.
 
-External crate bumps arrive as Renovate PRs under a 24-hour quarantine — see
+External updates arrive as Dependabot PRs after a seven-day wait — see
 [Dependency updates](./README.md#dependency-updates). Changing
-[`renovate.json`](./renovate.json) must keep
-`./scripts/check-renovate-config.sh` green.
+[`.github/dependabot.yml`](./.github/dependabot.yml) must keep
+`./scripts/check-dependabot-config.py` green.
 
 On each PR the **Auto Format** workflow
 ([`.github/workflows/auto-format.yml`](./.github/workflows/auto-format.yml))
