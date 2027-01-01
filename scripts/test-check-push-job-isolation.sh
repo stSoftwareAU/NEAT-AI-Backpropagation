@@ -45,11 +45,11 @@ jobs:
   push:
     needs: sync
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
 YAML
 )"
 expect_exit "accepts scripts and push in separate jobs" 0 "$split"

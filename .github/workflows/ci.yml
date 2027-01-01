@@ -190,6 +190,12 @@ jobs:
           ./scripts/test-check-push-job-isolation.sh
           ./scripts/check-push-job-isolation.sh
 
+      - name: Validate that bot pushes use only the push App's token
+        run: |
+          set -euo pipefail
+          ./scripts/test-check-push-credentials.py
+          ./scripts/check-push-credentials.py
+
       - name: Validate the family-sync workflow keeps the copied helpers canonical
         run: |
           set -euo pipefail
