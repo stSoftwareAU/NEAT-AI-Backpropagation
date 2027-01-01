@@ -97,7 +97,8 @@ jobs:
           retention-days: 1
 
   # Holds the push credentials, so it runs none of the scripts above: it takes
-  # their patch, limited to `paths`, and commits it (Issue #258).
+  # their patch, limited to `paths`, and commits it (Issue #258). Its one script
+  # is the package step's, which is given no credential.
   commit:
     name: Commit the formatting
     needs: auto-format
@@ -115,6 +116,12 @@ jobs:
           ref: ${{ needs.auto-format.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify Ubuntu advisory package floors
+        id: ubuntu_security_floors
+        timeout-minutes: 4
+        shell: bash
+        run: bash .github/scripts/ensure-ubuntu-security-floors.sh
 
       # Mint, commit and push all live in NEAT-AI-core's shared action, so the
       # push credential has one home across the whole family
