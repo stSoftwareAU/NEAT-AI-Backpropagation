@@ -67,7 +67,8 @@ esac
             keep = checkout / "target/keep"
             keep.parent.mkdir()
             keep.write_text("existing operator output")
-            env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}",
+            # The gate reads ~/.cargo/env, which can put the real cargo first.
+            env = dict(os.environ, HOME=str(root), PATH=f"{tools}:{os.environ['PATH']}",
                        FIXTURE_ROOT=str(root), COMPILE_STATUS="27" if failure else "0")
             env.pop("CARGO_TARGET_DIR", None)
             env.pop("CARGO_BUILD_TARGET_DIR", None)
