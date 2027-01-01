@@ -246,13 +246,13 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "neat-compact-f32"
-version = "0.51.5"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.51.5#dac6509699b0cec7955013407d04ed507f4e7dd0"
+version = "0.51.7"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.51.7#462ff04a4cbe855174461fdb76c32eeb65c68ae0"
 
 [[package]]
 name = "neat-core"
-version = "0.51.5"
-source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.51.5#dac6509699b0cec7955013407d04ed507f4e7dd0"
+version = "0.51.7"
+source = "git+https://github.com/stSoftwareAU/NEAT-AI-core?tag=v0.51.7#462ff04a4cbe855174461fdb76c32eeb65c68ae0"
 dependencies = [
  "neat-compact-f32",
  "serde",
