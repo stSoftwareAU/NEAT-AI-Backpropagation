@@ -75,7 +75,7 @@ jobs:
         id: bump
         run: |
           set -euo pipefail
-          source ./scripts/build-affecting-paths.sh
+          source ./scripts/build-affecting-paths.sh # skip source-target check: fixture text
           mapfile -t paths < <(build_affecting_pathspecs)
           ./scripts/auto-version.sh --base-ref origin/Develop --lockfile Cargo.lock \\
             backpropagation/Cargo.toml "\${paths[@]}"
