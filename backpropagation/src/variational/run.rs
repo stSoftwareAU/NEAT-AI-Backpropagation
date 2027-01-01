@@ -251,7 +251,7 @@ enum Pass {
 }
 
 /// A variational experiment over one creature.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct VariationalRun {
     plan: VariationalPlan,
     size: Footprint,
