@@ -22,7 +22,8 @@ updates:
       default-days: 7
 
   # NEAT-AI-core's shared actions included (NEAT-AI-core#1081, #1106). Each pin
-  # is a commit SHA with its release in a trailing comment, and both move.
+  # is a commit SHA, and a comment after it that ends in the exact release
+  # (`# v5.0.1`, not `# v5`) moves with it.
   - package-ecosystem: "github-actions"
     # `/` is where the updater looks for `.github/workflows/`. It does not read
     # `.github/actions/`, whose one external pin, `dtolnay/rust-toolchain`, is
