@@ -34,6 +34,7 @@ while IFS= read -r pathspec; do
 done < <(build_affecting_pathspecs)
 
 # bump [--check] — the workflow's call, run in the fixture against its Develop.
+# shellcheck disable=SC2329  # expect_exit calls it by name
 bump() {
   "$BUMPER" --base-ref Develop "$@" --lockfile Cargo.lock \
     backpropagation/Cargo.toml "${PATHSPECS[@]}"

@@ -61,7 +61,7 @@ on:
     paths-ignore:
       - "**.md"
 permissions:
-  contents: write
+  contents: read
 jobs:
   auto-format:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -75,7 +75,7 @@ jobs:
         if: steps.detect.outputs.changed == 'true'
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
 YAML
 )
 expect_exit "accepts a block-style filter covering milestone branches" 0 "$milestone_block"
@@ -87,7 +87,7 @@ on:
     types: [opened, synchronize, reopened]
     branches: [Develop, "milestone/*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   auto-format:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -101,7 +101,7 @@ jobs:
         if: steps.detect.outputs.changed == 'true'
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
 YAML
 )
 expect_exit "accepts a flow-style filter covering milestone branches" 0 "$milestone_flow"
@@ -112,7 +112,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 permissions:
-  contents: write
+  contents: read
 jobs:
   auto-format:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -126,7 +126,7 @@ jobs:
         if: steps.detect.outputs.changed == 'true'
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
 YAML
 )
 expect_exit "accepts no branch filter at all (every PR is gated)" 0 "$no_filter"
@@ -141,7 +141,7 @@ on:
     paths-ignore:
       - "**.md"
 permissions:
-  contents: write
+  contents: read
 jobs:
   auto-format:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -155,7 +155,7 @@ jobs:
         if: steps.detect.outputs.changed == 'true'
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
 YAML
 )
 expect_exit "rejects a filter that skips milestone branches" 1 \
@@ -170,7 +170,7 @@ on:
       - Develop
       - milestone/only-this-one
 permissions:
-  contents: write
+  contents: read
 jobs:
   auto-format:
     if: github.event.pull_request.head.repo.full_name == github.repository
@@ -184,16 +184,16 @@ jobs:
         if: steps.detect.outputs.changed == 'true'
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074
         with:
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
 YAML
 )
 expect_exit "rejects a single literal milestone branch as coverage" 1 \
   "$literal_milestone" "milestone"
 
-no_push_pat="$WORK_DIR/no-push-pat.yml"
-grep -v 'push-pat:' "$milestone_block" >"$no_push_pat"
-expect_exit "rejects a push with no ACTIONS_PUSH fallback" 1 \
-  "$no_push_pat" "ACTIONS_PUSH"
+write_all="$WORK_DIR/write-all.yml"
+sed -e 's/^permissions:$/permissions: write-all/' -e '/^  contents: read$/d' \
+  "$milestone_block" >"$write_all"
+expect_exit "rejects permissions: write-all" 1 "$write_all" "write-all"
 
 expect_exit "reports a missing workflow with exit 2" 2 \
   "$WORK_DIR/does-not-exist.yml" "not found"

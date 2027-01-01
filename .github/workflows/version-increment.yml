@@ -15,8 +15,9 @@
 # given no secret. The `commit` job commits the resulting patch (Issue #258).
 #
 # The bump is committed and pushed by NEAT-AI-core's `bot-push` action, the one
-# copy of the push recipe the family shares (App token → ACTIONS_PUSH →
-# GITHUB_TOKEN, NEAT-AI-core#1105).
+# copy of the push recipe the family shares (NEAT-AI-core#1105). It pushes with
+# a short-lived GitHub App token for this repository and nothing else
+# (Issue #283).
 name: Version Increment
 
 on:
@@ -101,7 +102,7 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # Holds the push credentials, so it runs none of the scripts above: it takes
+  # Holds the push App's key, so it runs none of the scripts above: it takes
   # their patch, limited to `paths`, and commits it (Issue #258).
   commit:
     name: Commit the version bump
@@ -109,8 +110,9 @@ jobs:
     if: needs.version-increment.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Read only: the push uses the App token that bot-push mints (Issue #283).
     permissions:
-      contents: write
+      contents: read
 
     steps:
       # The commit the patch was made from; the push rebases it onto the branch.
@@ -123,7 +125,8 @@ jobs:
 
       # Mint, commit and push all live in NEAT-AI-core's shared action, so the
       # push credential has one home across the whole family
-      # (NEAT-AI-core#1105).
+      # (NEAT-AI-core#1105). Without the App's token the job fails rather than
+      # pushing with another credential.
       - name: Commit and push version bump
         uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@abb24d372963153100ef53f6a59fb526aba66614  # v0.51.10
         with:
@@ -133,4 +136,4 @@ jobs:
           add-paths: backpropagation/Cargo.toml Cargo.lock
           app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          allow-github-token: "false"
