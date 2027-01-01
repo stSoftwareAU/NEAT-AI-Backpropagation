@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "neat_ai_backpropagation"
-version = "0.1.82"
+version = "0.1.83"
 dependencies = [
  "clap",
  "neat-core",
