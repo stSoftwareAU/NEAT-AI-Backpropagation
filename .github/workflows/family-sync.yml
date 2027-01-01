@@ -167,7 +167,7 @@ jobs:
       # (NEAT-AI-core#1105). A rebase conflict here means the branch edits the copied
       # helpers too: re-copy them from NEAT-AI-core Develop by hand.
       - name: Commit and push the refreshed copies and pin
-        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@6cecdd36dbd6706e423c9ab640fc34e14858c074  # v0.50.0
+        uses: stSoftwareAU/NEAT-AI-core/.github/actions/bot-push@abb24d372963153100ef53f6a59fb526aba66614  # v0.51.10
         with:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
