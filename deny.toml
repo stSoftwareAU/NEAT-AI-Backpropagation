@@ -32,6 +32,8 @@ highlight = "lowest-version"
 
 [advisories]
 ignore = []
+# cargo-deny 0.22 narrowed the default to direct dependencies ("workspace").
+unmaintained = "all"
 
 [sources]
 unknown-registry = "deny"
