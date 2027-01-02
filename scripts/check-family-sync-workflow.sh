@@ -13,7 +13,8 @@
 #   1. Run on `pull_request` events (never on a push to the default branch).
 #   2. Cover milestone branches — a filter that omits `milestone/*` leaves
 #      every milestone sub-issue PR unsynced (Issue #27).
-#   3. Declare minimal permissions (`contents: write`, never `write-all`).
+#   3. Never grant `permissions: write-all`; check-push-credentials.py checks
+#      that no job can write.
 #   4. Fetch both canonical copies from NEAT-AI-core `Develop`.
 #   5. Fail non-zero on a fetch error (`curl --fail`) — a stale copy must never
 #      be reported as synced.
@@ -27,8 +28,7 @@
 #  10. Refuse to push onto a fork's PR branch.
 #  11. Check out with `persist-credentials: false`.
 #  12. Pin every action to a 40-character commit SHA.
-#  13. Give that action ACTIONS_PUSH as its fallback token.
-#  14. Use strict bash (`set -euo pipefail`).
+#  13. Use strict bash (`set -euo pipefail`).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -81,11 +81,9 @@ else
 fi
 
 if grep -qE '^[[:space:]]*permissions:[[:space:]]*write-all' "$WORKFLOW"; then
-  fail "'permissions: write-all' grants more than this job needs (use contents: write)"
-elif grep -qE '^[[:space:]]*contents:[[:space:]]*write' "$WORKFLOW"; then
-  ok "minimal write permission (contents: write) present"
+  fail "'permissions: write-all' grants more than this job needs (contents: read is enough)"
 else
-  fail "no 'contents: write' permission — the job cannot push the refreshed copy"
+  ok "no write-all grant"
 fi
 
 for canonical_script in runlib.sh family-pins.sh cargo-build-cleanup.sh; do
@@ -169,12 +167,6 @@ if [[ -z "$UNPINNED" ]]; then
   ok "every action is pinned to a 40-character commit SHA"
 else
   fail "action reference not pinned to a commit SHA: ${UNPINNED//$'\n'/; }"
-fi
-
-if grep -qE 'push-pat:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH[[:space:]]*\}\}' "$WORKFLOW"; then
-  ok "bot-push is given ACTIONS_PUSH as its fallback token"
-else
-  fail "push-pat is not secrets.ACTIONS_PUSH — bot pushes will gate PR checks behind Approve and run"
 fi
 
 if grep -qE 'set[[:space:]]+-euo[[:space:]]+pipefail' "$WORKFLOW"; then

@@ -3,14 +3,14 @@
 #
 # The auto-format workflow must:
 #   1. Run on `pull_request` events only.
-#   2. Declare minimal permissions (`contents: write`).
+#   2. Never grant `permissions: write-all`; check-push-credentials.py checks
+#      that no job can write.
 #   3. Invoke `cargo fmt --all`.
 #   4. Invoke `cargo update -p neat-core` so Cargo.lock tracks NEAT-AI-core.
 #   5. Gate commit/push behind a change-detection output (idempotent).
 #   6. Refuse to push onto a fork's PR branch.
 #   7. Use strict bash (`set -euo pipefail`).
-#   8. Give the shared push action ACTIONS_PUSH as its fallback token.
-#   9. Cover milestone branches — a `pull_request` branch filter that omits
+#   8. Cover milestone branches — a `pull_request` branch filter that omits
 #      `milestone/*` leaves every milestone sub-issue PR ungated (Issue #27).
 set -euo pipefail
 
@@ -50,11 +50,9 @@ else
 fi
 
 if grep -qE '^[[:space:]]*permissions:[[:space:]]*write-all' "$WORKFLOW"; then
-  fail "'permissions: write-all' grants more than this job needs (use contents: write)"
-elif grep -qE '^[[:space:]]*contents:[[:space:]]*write' "$WORKFLOW"; then
-  ok "minimal write permission (contents: write) present"
+  fail "'permissions: write-all' grants more than this job needs (contents: read is enough)"
 else
-  fail "no 'contents: write' permission — the job cannot push fixes"
+  ok "no write-all grant"
 fi
 
 if grep -qE 'cargo[[:space:]]+fmt[[:space:]]+--all' "$WORKFLOW"; then
@@ -86,12 +84,6 @@ if grep -qE 'set[[:space:]]+-euo[[:space:]]+pipefail' "$WORKFLOW"; then
   ok "strict bash (set -euo pipefail) present"
 else
   fail "no 'set -euo pipefail' in run: blocks — failures may be swallowed"
-fi
-
-if grep -qE 'push-pat:[[:space:]]*\$\{\{[[:space:]]*secrets\.ACTIONS_PUSH[[:space:]]*\}\}' "$WORKFLOW"; then
-  ok "bot-push is given ACTIONS_PUSH as its fallback token"
-else
-  fail "push-pat is not secrets.ACTIONS_PUSH — bot pushes will gate PR checks behind Approve and run"
 fi
 
 # Emit one branch pattern per line from the workflow's `pull_request.branches`

@@ -99,8 +99,10 @@ that differs, then runs `scripts/family-pins.sh` and commits the refreshed
 helpers together with any moved pin. The fetched scripts run in a job that can
 only read the repository and holds no secret; a second job commits the patch it
 hands over, limited to the paths the sync owns. `version-increment.yml` and
-`auto-format.yml` are split the same way. A fetch error fails the job rather
-than passing a stale copy off as synced.
+`auto-format.yml` are split the same way. All three push with a short-lived
+GitHub App token and nothing else — see
+[Bot push credential](./CONTRIBUTING.md#bot-push-credential). A fetch error
+fails the job rather than passing a stale copy off as synced.
 [`scripts/check-family-sync-workflow.sh`](./scripts/check-family-sync-workflow.sh)
 fails CI when that job is misdeclared, and
 [`scripts/check-canonical-copies.sh`](./scripts/check-canonical-copies.sh)

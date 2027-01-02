@@ -54,6 +54,10 @@ echo "Validating that bot pushes are isolated and shared..."
 ./scripts/test-check-push-job-isolation.sh
 ./scripts/check-push-job-isolation.sh
 
+echo "Validating that bot pushes use only the push App's token (issue #283)..."
+./scripts/test-check-push-credentials.py
+./scripts/check-push-credentials.py
+
 echo "Validating the family-sync workflow that keeps the copied helpers canonical..."
 ./scripts/test-check-family-sync-workflow.sh
 ./scripts/check-family-sync-workflow.sh

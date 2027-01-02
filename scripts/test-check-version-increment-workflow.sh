@@ -64,7 +64,7 @@ on:
       - "include/**"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version-increment:
@@ -75,7 +75,7 @@ jobs:
         id: bump
         run: |
           set -euo pipefail
-          source ./scripts/build-affecting-paths.sh
+          source ./scripts/build-affecting-paths.sh # skip source-target check: fixture text
           mapfile -t paths < <(build_affecting_pathspecs)
           ./scripts/auto-version.sh --base-ref origin/Develop --lockfile Cargo.lock \\
             backpropagation/Cargo.toml "\${paths[@]}"
@@ -106,8 +106,9 @@ sed -i.bak 's/^  pull_request:/  push:/' "$FIXTURE" && rm -f "$FIXTURE.bak"
 expect_exit "no pull_request trigger fails" 1 "$CHECKER" "$FIXTURE"
 
 write_workflow "$FIXTURE"
-sed -i.bak 's/^  contents: write$/  contents: read/' "$FIXTURE" && rm -f "$FIXTURE.bak"
-expect_exit "no contents: write permission fails" 1 "$CHECKER" "$FIXTURE"
+sed -e 's/^permissions:$/permissions: write-all/' -e '/^  contents: read$/d' \
+  "$FIXTURE" >"$FIXTURE.tmp" && mv "$FIXTURE.tmp" "$FIXTURE"
+expect_exit "permissions: write-all fails" 1 "$CHECKER" "$FIXTURE"
 
 write_workflow "$FIXTURE"
 grep -v 'auto-version.sh' "$FIXTURE" >"$FIXTURE.tmp" && mv "$FIXTURE.tmp" "$FIXTURE"

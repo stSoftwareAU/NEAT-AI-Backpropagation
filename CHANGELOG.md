@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **Bot jobs push only with a short-lived GitHub App token (#283).** Auto
+  Format, Family Sync and Version Increment no longer read the shared
+  `ACTIONS_PUSH` token or fall back to `GITHUB_TOKEN`, and none of their jobs
+  can write with the repository's own token. Without the App's secrets a job
+  that has something to push fails. `scripts/check-push-credentials.py` enforces
+  this in CI.
 - **Dependabot now raises every external update, in place of Renovate.** Renovate
   was configured but never opened a pull request here, so outside crates,
   third-party actions and codespell were not being updated. Each new external

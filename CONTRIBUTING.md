@@ -46,11 +46,11 @@ parent/
 ```
 
 This mirrors CI: shellcheck, actionlint, the auto-format workflow validator, the
-version-increment workflow validator, the CodeQL workflow validator, the
-validator of the Gitleaks and Semgrep workflows, the
-Markdown Lint workflow validator, the Dependabot config validator, the
-branch-protection policy checker, codespell,
-cargo-deny, fmt `--check`, clippy with warnings denied, tests, and rustdoc.
+version-increment workflow validator, the bot push credential validator, the
+CodeQL workflow validator, the validator of the Gitleaks and Semgrep workflows,
+the Markdown Lint workflow validator, the Dependabot config validator, the
+branch-protection policy checker, codespell, cargo-deny, fmt `--check`, clippy
+with warnings denied, tests, and rustdoc.
 
 ## Branch protection
 
@@ -156,6 +156,41 @@ There is no separate breaking-bump acknowledgement any more: the retired
 proves, and went red on every PR whenever core released a new pre-1.0 minor
 (issue #156). A core release this crate cannot consume now fails the PR that
 moves the pin, in the build and the tests.
+
+## Bot push credential
+
+`auto-format.yml`, `family-sync.yml` and `version-increment.yml` push to pull
+request branches without anyone starting or approving them. Each calls
+NEAT-AI-core's shared `bot-push` action with the push App's client id and
+private key. The action mints a GitHub App token for each push, limited to this
+repository and to writing its contents. GitHub expires the token within the
+hour, so there is no token to renew. A push made with it starts the pull
+request's checks, which a push with `GITHUB_TOKEN` would not.
+
+There is no second credential. When the App's secrets are missing, or GitHub
+refuses the token, the job fails and nothing is pushed. The exception is a run
+Dependabot started: GitHub withholds the secrets there, so the action leaves the
+change out with a warning, for a later pull request to carry.
+
+[`scripts/check-push-credentials.py`](./scripts/check-push-credentials.py) fails
+CI if a workflow reads the shared `ACTIONS_PUSH` token again, allows a fallback,
+hides a failed push or gives one of these workflows a write scope.
+
+An administrator sets this up once:
+
+1. Use a GitHub App with **Contents: read and write** and no other write
+   permission. Install it only on the repositories whose bot jobs use it.
+2. Store its client id and private key as the Actions secrets
+   `ACTIONS_PUSH_APP_CLIENT_ID` and `ACTIONS_PUSH_APP_PRIVATE_KEY`, available to
+   this repository.
+
+To see whether both names are there, without reading any value:
+
+```bash
+repo=stSoftwareAU/NEAT-AI-Backpropagation
+gh api "repos/$repo/actions/secrets" --jq '.secrets[].name'
+gh api "repos/$repo/actions/organization-secrets" --jq '.secrets[].name'
+```
 
 ## Version bumping
 

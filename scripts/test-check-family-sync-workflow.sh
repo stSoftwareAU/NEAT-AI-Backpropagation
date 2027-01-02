@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
-      contents: write
+      contents: read
     env:
       CANONICAL_RUNLIB_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/runlib.sh
       CANONICAL_CLEANUP_URL: https://raw.githubusercontent.com/stSoftwareAU/NEAT-AI-core/Develop/scripts/cargo-build-cleanup.sh
@@ -80,7 +80,9 @@ jobs:
           branch: ${{ github.event.pull_request.head.ref }}
           commit-message: "chore: sync NEAT-AI-core helpers and move the neat-core pin"
           add-paths: scripts/runlib.sh scripts/family-pins.sh backpropagation/Cargo.toml Cargo.lock
-          push-pat: ${{ secrets.ACTIONS_PUSH }}
+          app-client-id: ${{ secrets.ACTIONS_PUSH_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.ACTIONS_PUSH_APP_PRIVATE_KEY }}
+          allow-github-token: "false"
 YAML
   printf '%s' "$path"
 }
@@ -196,10 +198,6 @@ expect_exit "rejects a checkout that persists credentials" 1 \
 expect_exit "rejects an action pinned to a tag" 1 \
   "$(break_rule tag-pinned 's|actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5|actions/checkout@v5|')" \
   "commit SHA"
-
-expect_exit "rejects a push with no ACTIONS_PUSH fallback" 1 \
-  "$(break_rule no-push-token '/push-pat:/d')" \
-  "ACTIONS_PUSH"
 
 expect_exit "rejects run blocks without strict bash" 1 \
   "$(break_rule no-strict-bash '/set -euo pipefail/d')" \

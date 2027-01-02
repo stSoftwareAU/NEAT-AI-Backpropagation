@@ -3,7 +3,8 @@
 #
 # The workflow must:
 #   1. Run on `pull_request` events only.
-#   2. Declare minimal permissions (`contents: write`).
+#   2. Never grant `permissions: write-all`; check-push-credentials.py checks
+#      that no job can write.
 #   3. Bump with `scripts/auto-version.sh`, handing it the build-affecting
 #      paths and the lockfile.
 #   4. Gate commit/push behind a change-detection output (idempotent).
@@ -51,11 +52,9 @@ else
 fi
 
 if grep -qE '^[[:space:]]*permissions:[[:space:]]*write-all' "$WORKFLOW"; then
-  fail "'permissions: write-all' grants more than this job needs (use contents: write)"
-elif grep -qE '^[[:space:]]*contents:[[:space:]]*write' "$WORKFLOW"; then
-  ok "minimal write permission (contents: write) present"
+  fail "'permissions: write-all' grants more than this job needs (contents: read is enough)"
 else
-  fail "no 'contents: write' permission — the job cannot push bumps"
+  ok "no write-all grant"
 fi
 
 if grep -qE '^[[:space:]]*(if[[:space:]]+)?\./scripts/auto-version\.sh[[:space:]].*--base-ref' "$WORKFLOW" \

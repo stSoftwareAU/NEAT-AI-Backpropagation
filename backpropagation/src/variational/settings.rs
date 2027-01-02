@@ -6,7 +6,7 @@
 
 use crate::variational::posterior::MIN_SCALE;
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
