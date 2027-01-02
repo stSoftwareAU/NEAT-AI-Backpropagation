@@ -92,6 +92,14 @@ echo "Validating CodeQL code-scanning workflow..."
 ./scripts/test-check-codeql-workflow.sh
 ./scripts/check-codeql-workflow.sh
 
+echo "Validating CodeQL is switched on and still running (issue #293)..."
+./scripts/test-check-codeql-activity.sh
+if command -v gh &>/dev/null && gh auth status &>/dev/null; then
+  ./scripts/check-codeql-activity.sh
+else
+  echo "gh unavailable or unauthenticated — skipping the live CodeQL check"
+fi
+
 echo "Validating the workflows that run core's shared scans..."
 ./scripts/test-check-core-scan-workflow.sh
 ./scripts/check-core-scan-workflow.sh gitleaks

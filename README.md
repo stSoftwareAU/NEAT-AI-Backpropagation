@@ -1311,7 +1311,23 @@ flowchart LR
 it fails if the workflow is missing, skips `Develop`, has no schedule (or one
 slower than weekly), cannot upload results (`security-events: write`), does
 not analyse Rust, is missing either CodeQL step, or pins an action to a
-movable tag instead of a commit SHA.
+movable tag instead of a commit SHA. It also fails if CI no longer runs the
+activity check below in a way that can fail the build.
+
+The workflow can also be switched off in the repository's Actions settings
+without any file changing. The timestamps suggest that switching CodeQL default
+setup on does that, and that switching default setup off again does not switch
+the workflow back on. No CodeQL analysis ran here between 2026-09-27 and
+2027-01-02 (issue #293). `scripts/check-codeql-activity.sh` asks the GitHub API
+and fails CI on every non-draft pull request, and `quality.sh` where `gh` is
+signed in, when the workflow is not active or its newest `Develop` run is more
+than 8 days old. It does not judge whether that run passed. To repair it (needs
+write access):
+
+```bash
+gh workflow enable codeql.yml -R stSoftwareAU/NEAT-AI-Backpropagation
+gh workflow run codeql.yml -R stSoftwareAU/NEAT-AI-Backpropagation --ref Develop
+```
 
 ## Secrets detection
 

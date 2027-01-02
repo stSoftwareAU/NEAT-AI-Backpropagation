@@ -77,6 +77,10 @@ Dependabot alerts and Dependabot security updates are repository settings
 rather than committed files. A repository administrator keeps them enabled under
 **Settings → Advanced Security**; nothing in the checkout can turn them on.
 
+Whether `codeql.yml` is enabled is also a setting.
+`scripts/check-codeql-activity.sh` fails CI when it is off or stale; anyone with
+write access can switch it back on.
+
 ### Emergency bypass of the quarantine window
 
 [`.github/dependabot.yml`](./.github/dependabot.yml) holds every new external

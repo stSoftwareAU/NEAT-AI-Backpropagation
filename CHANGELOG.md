@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 
+- **CI now fails when CodeQL is switched off or has stopped running (#293).**
+  The workflow was disabled in the repository's settings from 2026-09-27 to
+  2027-01-02 and nothing noticed, because the only check read the file.
+  `scripts/check-codeql-activity.sh` asks the GitHub API for the workflow's
+  state and newest `Develop` run, and `scripts/check-codeql-workflow.sh` fails
+  if CI stops running it.
 - **Bot jobs push only with a short-lived GitHub App token (#283).** Auto
   Format, Family Sync and Version Increment no longer read the shared
   `ACTIONS_PUSH` token or fall back to `GITHUB_TOKEN`, and none of their jobs
