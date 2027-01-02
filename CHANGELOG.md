@@ -804,6 +804,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`./quality.sh` runs to the end again (#294).** The test of its build clean-up
+  stood in for the repository's shell scripts only, so it broke when the
+  Dependabot checks became Python. It stands in for both now, and CI runs it
+  too, so a change like that one fails on its own pull request.
 - **The library stays in memory after a caller closes it, on Linux (issue
   #268).** Deno closes it when the worker that opened it ends, and Rust's
   clean-up code then ran where the library used to be, which could end the whole

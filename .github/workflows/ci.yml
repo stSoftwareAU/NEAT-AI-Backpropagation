@@ -177,6 +177,11 @@ jobs:
           set -euo pipefail
           ./scripts/test-runlib.sh
 
+      - name: Validate that the local gate cleans up its Cargo build output
+        run: |
+          set -euo pipefail
+          python3 scripts/test_cargo_cleanup.py
+
       - name: Validate the shared synthetic corpus generator
         run: |
           set -euo pipefail
