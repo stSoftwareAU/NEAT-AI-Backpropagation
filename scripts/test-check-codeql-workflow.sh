@@ -26,11 +26,33 @@ write_workflow() {
   printf '%s' "$path"
 }
 
-# expect_exit DESCRIPTION EXPECTED_CODE WORKFLOW_PATH [EXPECTED_OUTPUT_SUBSTRING]
+# A CI workflow that satisfies rule 7; variants below are derived from it.
+valid_ci="$WORK_DIR/ci-valid.yml"
+cat >"$valid_ci" <<'YAML'
+name: CI
+jobs:
+  validation:
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check that CodeQL is switched on and still running
+        run: |
+          set -euo pipefail
+          ./scripts/test-check-codeql-activity.sh
+          ./scripts/check-codeql-activity.sh
+  ci-required:
+    needs: [validation]
+    steps:
+      - run: echo done
+YAML
+
+# expect_exit DESCRIPTION EXPECTED_CODE WORKFLOW_PATH [EXPECTED_OUTPUT_SUBSTRING] [CI_PATH]
 expect_exit() {
   local description="$1" expected="$2" workflow="$3" needle="${4:-}"
+  local ci="${5:-$valid_ci}"
   local output status=0
-  output="$("$CHECKER" "$workflow" 2>&1)" || status=$?
+  output="$("$CHECKER" "$workflow" "$ci" 2>&1)" || status=$?
   if [[ "$status" -ne "$expected" ]]; then
     echo "FAIL $description: expected exit $expected, got $status" >&2
     printf '%s\n' "$output" >&2
@@ -331,6 +353,47 @@ jobs:
 YAML
 )
 expect_exit "rejects an action pinned to a movable tag" 1 "$unpinned" "github/codeql-action/init@v4"
+
+# Rule 7: CI runs the live activity check in a way that can fail.
+
+# ci_variant NAME SED_SCRIPT  → echoes a mutated copy of the valid CI fixture.
+ci_variant() {
+  local path="$WORK_DIR/ci-$1.yml"
+  sed "$2" "$valid_ci" >"$path"
+  printf '%s' "$path"
+}
+
+CALL='  \.\/scripts\/check-codeql-activity\.sh$'
+NOT_RUN="no job runs ./scripts/check-codeql-activity.sh"
+
+expect_exit "accepts a CI job that runs the activity check" 0 "$valid" \
+  "runs check-codeql-activity.sh and gates the merge" "$valid_ci"
+expect_exit "rejects CI without the activity check" 1 "$valid" "$NOT_RUN" \
+  "$(ci_variant absent "/$CALL/d")"
+expect_exit "rejects a commented-out activity check" 1 "$valid" "$NOT_RUN" \
+  "$(ci_variant commented "/$CALL/s/\.\//# .\//")"
+expect_exit "rejects an activity check downgraded to a warning" 1 "$valid" \
+  "$NOT_RUN" "$(ci_variant warning "/$CALL/s/\$/ || echo \"::warning::off\"/")"
+wrapped="$WORK_DIR/ci-wrapped.yml"
+awk '/  \.\/scripts\/check-codeql-activity\.sh$/ {
+  print $0 " \\"
+  print "            || true"
+  next
+}
+{ print }' "$valid_ci" >"$wrapped"
+expect_exit "rejects an activity check continued onto '|| true'" 1 "$valid" \
+  "$NOT_RUN" "$wrapped"
+expect_exit "rejects a job allowed to fail" 1 "$valid" "sets continue-on-error" \
+  "$(ci_variant lenient 's/^    steps:$/    continue-on-error: "true"  # flaky\
+&/')"
+expect_exit "rejects a job without actions: read" 1 "$valid" \
+  "no 'actions: read' permission" \
+  "$(ci_variant no-actions 's/actions: read/# actions: read/')"
+expect_exit "rejects a job nothing waits on" 1 "$valid" \
+  "no job lists 'validation' in its needs:" \
+  "$(ci_variant ungated 's/needs: \[validation\]/needs: [quality]/')"
+expect_exit "reports a missing CI workflow with exit 2" 2 "$valid" \
+  "CI workflow not found" "$WORK_DIR/ci-does-not-exist.yml"
 
 echo "check-codeql-workflow tests: $PASSED passed, $FAILED failed"
 if [[ "$FAILED" -ne 0 ]]; then

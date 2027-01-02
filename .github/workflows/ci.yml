@@ -109,6 +109,10 @@ jobs:
     name: Project Validation
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # Reads the CodeQL workflow's state and runs (Issue #293).
+      actions: read
 
     steps:
       - name: Checkout code
@@ -165,6 +169,16 @@ jobs:
           set -euo pipefail
           ./scripts/test-check-codeql-workflow.sh
           ./scripts/check-codeql-workflow.sh
+
+      # The file can be valid while the workflow is switched off in the
+      # repository's settings, so ask the API (Issue #293).
+      - name: Check that CodeQL is switched on and still running
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./scripts/test-check-codeql-activity.sh
+          ./scripts/check-codeql-activity.sh
 
       - name: Validate the actionlint workflow-lint gate
         run: |

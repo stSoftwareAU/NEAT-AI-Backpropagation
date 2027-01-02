@@ -34,6 +34,7 @@ parent/
 - **cargo-deny** — `cargo install cargo-deny --locked`
 - **codespell** — `pip install --user codespell`
 - **python3** — used by `scripts/check-branch-protection.sh`,
+  `scripts/check-codeql-activity.sh`,
   `scripts/check-dependabot-config.py` (with PyYAML),
   `scripts/run-scorer-guided-experiment.sh`,
   `scripts/run-step-scale-ladder-experiment.sh` and
@@ -47,10 +48,10 @@ parent/
 
 This mirrors CI: shellcheck, actionlint, the auto-format workflow validator, the
 version-increment workflow validator, the bot push credential validator, the
-CodeQL workflow validator, the validator of the Gitleaks and Semgrep workflows,
-the Markdown Lint workflow validator, the Dependabot config validator, the
-branch-protection policy checker, codespell, cargo-deny, fmt `--check`, clippy
-with warnings denied, tests, and rustdoc.
+CodeQL workflow validator, the CodeQL activity check, the validator of the
+Gitleaks and Semgrep workflows, the Markdown Lint workflow validator, the
+Dependabot config validator, the branch-protection policy checker, codespell,
+cargo-deny, fmt `--check`, clippy with warnings denied, tests, and rustdoc.
 
 ## Branch protection
 
@@ -92,7 +93,10 @@ gh api --method PUT \
 Code scanning runs in GitHub Actions, not locally — see
 [Code scanning](./README.md#code-scanning). Changing
 [`.github/workflows/codeql.yml`](./.github/workflows/codeql.yml) must keep
-`./scripts/check-codeql-workflow.sh` green.
+`./scripts/check-codeql-workflow.sh` green. If
+`./scripts/check-codeql-activity.sh` reports it off or stale, run
+`gh workflow enable codeql.yml -R stSoftwareAU/NEAT-AI-Backpropagation`, then
+`gh workflow run codeql.yml -R stSoftwareAU/NEAT-AI-Backpropagation --ref Develop`.
 
 Every pull request diff is scanned for committed secrets — see
 [Secrets detection](./README.md#secrets-detection). Changing
